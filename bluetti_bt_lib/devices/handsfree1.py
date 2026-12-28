@@ -1,14 +1,15 @@
 """Handsfree 1 device (BaseDeviceV2, encryption required).
 
-Hardware-validated fields over encrypted BLE on Handsfree 12437000105117
+Hardware-validated over encrypted BLE on Handsfree 12437000105117
 (register addresses in parentheses):
   Status: TIME_REMAINING(104), DC/AC_OUTPUT_POWER(140,142), DC/AC_INPUT_POWER(144,146),
           POWER_GENERATION(154), DC_INPUT_VOLTAGE/CURRENT(1213,1214),
           AC_INPUT_FREQUENCY/VOLTAGE/CURRENT(1300,1314,1315),
           AC_OUTPUT_FREQUENCY/VOLTAGE(1500,1511).
-  Controls: CTRL_AC(2011), CTRL_DC(2012), CTRL_ECO_DC/AC(2014,2017),
-            CTRL_ECO_TIME_MODE_DC/AC(2015,2018), CTRL_ECO_MIN_POWER_DC/AC(2016,2019),
+  Controls (encrypted write validated): CTRL_AC(2011), CTRL_DC(2012),
+            CTRL_ECO_DC/AC(2014,2017), CTRL_ECO_TIME_MODE_DC/AC(2015,2018),
             CTRL_CHARGING_MODE(2020), CTRL_POWER_LIFTING(2021).
+  Read-only config sensors: CTRL_ECO_MIN_POWER_DC(2016), CTRL_ECO_MIN_POWER_AC(2019).
   BMS: BATTERY_SOH(6006), BATTERY_TEMPERATURE(6007, offset=-40), VER_BMS(6175).
 """
 

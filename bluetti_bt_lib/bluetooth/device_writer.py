@@ -63,6 +63,9 @@ class DeviceWriter:
                         self.logger.error("No active BLE client for write")
                         return False
                     await client.write_gatt_char(WRITE_UUID, command_bytes)
+                    if self.connection is None and self.config.use_encryption:
+                        # Allow device to process encrypted write before disconnect
+                        await asyncio.sleep(0.5)
                     self.logger.debug("Write successful")
                     return True
             except TimeoutError:
@@ -233,7 +236,22 @@ class DeviceWriter:
         except ValueError:
             return
 
-        if message_type == MessageType.PEER_PUBKEY:
+        if message_type == MessageType.CHALLENGE:
+            self.logger.debug("Received in-band challenge, sending encrypted response")
+            response = self._encryption.msg_challenge(decrypted)
+            if response is not None and self.client is not None:
+                try:
+                    await self.client.write_gatt_char(
+                        WRITE_UUID,
+                        self._encryption.aes_encrypt(response, key, None),
+                    )
+                except BleakError as err:
+                    self.logger.warning(
+                        "In-band challenge response write failed: %s", err
+                    )
+        elif message_type == MessageType.CHALLENGE_ACCEPTED:
+            self.logger.debug("Challenge accepted (encrypted)")
+        elif message_type == MessageType.PEER_PUBKEY:
             self.logger.debug("Received peer public key, sending ours")
             try:
                 response = self._encryption.msg_peer_pubkey(decrypted)
