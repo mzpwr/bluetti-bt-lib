@@ -4,6 +4,7 @@ import unittest
 
 from bluetti_bt_lib.utils.bleak_client_mock import ClientMockNoEncryption
 from bluetti_bt_lib.devices import AC180P
+from bluetti_bt_lib.enums import ChargingMode, EcoMode
 from bluetti_bt_lib import DeviceReader, FieldName
 
 
@@ -16,6 +17,7 @@ class TestAC180P(unittest.IsolatedAsyncioTestCase):
         self.ble_mock = ClientMockNoEncryption()
 
         self.ble_mock.add_r_int(102, 51)
+        self.ble_mock.add_r_int(104, 3346)
         self.ble_mock.add_r_sstr(110, "AC180P", 6)
         self.ble_mock.add_r_sn(116, 2335000530383)
 
@@ -26,17 +28,27 @@ class TestAC180P(unittest.IsolatedAsyncioTestCase):
 
         self.ble_mock.add_r_int(1213, 0x0175)
         self.ble_mock.add_r_int(1214, 0x000E)
+        self.ble_mock.add_r_int(1300, 499)
         self.ble_mock.add_r_int(1314, 0x000B)
+        self.ble_mock.add_r_int(1315, 16)
         self.ble_mock.add_r_int(1500, 0x01F3)
         self.ble_mock.add_r_int(1511, 0x08FA)
 
         self.ble_mock.add_r_int(2011, 1)
         self.ble_mock.add_r_int(2012, 0)
+        self.ble_mock.add_r_int(2014, 0)
+        self.ble_mock.add_r_int(2015, 4)
+        self.ble_mock.add_r_int(2016, 5)
+        self.ble_mock.add_r_int(2017, 0)
+        self.ble_mock.add_r_int(2018, 4)
+        self.ble_mock.add_r_int(2019, 15)
         self.ble_mock.add_r_int(2020, 0)
         self.ble_mock.add_r_int(2021, 1)
 
         self.ble_mock.add_r_int(6006, 0x0064)
         self.ble_mock.add_r_int(6007, 0x0049)
+        self.ble_mock.add_r_int(6175, 38365)
+        self.ble_mock.add_r_int(6176, 1)
 
     async def test_ac180p(self):
         device = AC180P()
@@ -52,15 +64,27 @@ class TestAC180P(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(data)
 
         self.assertEqual(data.get(FieldName.BATTERY_SOC.value), 51)
+        self.assertAlmostEqual(
+            float(data.get(FieldName.TIME_REMAINING.value)), 3346 / 60, places=4
+        )
         self.assertEqual(data.get(FieldName.DEVICE_TYPE.value), "AC180P")
         self.assertEqual(data.get(FieldName.DC_INPUT_POWER.value), 53)
         self.assertEqual(data.get(FieldName.DC_INPUT_VOLTAGE.value), Decimal("37.3"))
         self.assertEqual(data.get(FieldName.DC_INPUT_CURRENT.value), Decimal("1.4"))
+        self.assertEqual(data.get(FieldName.AC_INPUT_FREQUENCY.value), Decimal("49.9"))
         self.assertEqual(data.get(FieldName.AC_INPUT_VOLTAGE.value), Decimal("1.1"))
+        self.assertEqual(data.get(FieldName.AC_INPUT_CURRENT.value), Decimal("1.6"))
         self.assertEqual(data.get(FieldName.AC_OUTPUT_FREQUENCY.value), Decimal("49.9"))
         self.assertEqual(data.get(FieldName.AC_OUTPUT_VOLTAGE.value), Decimal("229.8"))
+        self.assertEqual(data.get(FieldName.CTRL_ECO_DC.value), False)
+        self.assertEqual(data.get(FieldName.CTRL_ECO_TIME_MODE_DC.value), EcoMode.HOURS4)
+        self.assertEqual(data.get(FieldName.CTRL_ECO_MIN_POWER_DC.value), 5)
+        self.assertEqual(data.get(FieldName.CTRL_ECO_AC.value), False)
+        self.assertEqual(data.get(FieldName.CTRL_ECO_TIME_MODE_AC.value), EcoMode.HOURS4)
+        self.assertEqual(data.get(FieldName.CTRL_ECO_MIN_POWER_AC.value), 15)
         self.assertEqual(data.get(FieldName.BATTERY_SOH.value), 100)
         self.assertEqual(data.get(FieldName.BATTERY_TEMPERATURE.value), 33)
+        self.assertEqual(data.get(FieldName.VER_BMS.value), Decimal("1039.01"))
 
     async def test_ac180p_no_temperature_sensor(self):
         self.ble_mock.add_r_int(6007, 0)
