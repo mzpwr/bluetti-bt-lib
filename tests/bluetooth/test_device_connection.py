@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from bluetti_bt_lib.bluetooth.device_connection import DeviceConnection
 
@@ -137,3 +137,81 @@ class TestDeviceConnectionEnsureConnected(unittest.IsolatedAsyncioTestCase):
         conn.connect = AsyncMock(return_value=False)
         result = await conn.ensure_connected()
         self.assertFalse(result)
+
+
+class TestDeviceConnectionBleDeviceProvider(unittest.IsolatedAsyncioTestCase):
+    async def test_find_device_uses_provider_without_scanning(self):
+        fake_device = MagicMock()
+        fake_device.name = "AC60"
+        provider = MagicMock(return_value=fake_device)
+        conn = DeviceConnection(
+            "AA:BB:CC:DD:EE:FF", ble_device_provider=provider
+        )
+
+        with patch(
+            "bluetti_bt_lib.bluetooth.device_connection.BleakScanner.find_device_by_address",
+            new_callable=AsyncMock,
+        ) as mock_scan:
+            device = await conn._find_device()
+
+        self.assertIs(device, fake_device)
+        provider.assert_called_once()
+        mock_scan.assert_not_called()
+
+    async def test_find_device_returns_none_when_provider_returns_none(self):
+        provider = MagicMock(return_value=None)
+        conn = DeviceConnection(
+            "AA:BB:CC:DD:EE:FF", ble_device_provider=provider
+        )
+
+        with patch(
+            "bluetti_bt_lib.bluetooth.device_connection.BleakScanner.find_device_by_address",
+            new_callable=AsyncMock,
+        ) as mock_scan:
+            device = await conn._find_device()
+
+        self.assertIsNone(device)
+        provider.assert_called_once()
+        mock_scan.assert_not_called()
+
+    async def test_establish_client_passes_max_attempts_and_ble_device_callback(self):
+        initial_device = MagicMock()
+        initial_device.name = "AC180P"
+        refreshed_device = MagicMock()
+        provider = MagicMock(side_effect=[refreshed_device, None])
+        conn = DeviceConnection(
+            "AA:BB:CC:DD:EE:FF",
+            ble_device_provider=provider,
+            max_attempts=3,
+        )
+
+        with patch(
+            "bluetti_bt_lib.bluetooth.device_connection.establish_connection",
+            new_callable=AsyncMock,
+            return_value=MockClient(),
+        ) as mock_est:
+            await conn._establish_client(initial_device)
+
+        _, kwargs = mock_est.call_args
+        self.assertEqual(kwargs["max_attempts"], 3)
+        cb = kwargs["ble_device_callback"]
+        self.assertIsNotNone(cb)
+        # First retry gets refreshed device; second retry (provider -> None) falls back to initial_device
+        self.assertIs(cb(), refreshed_device)
+        self.assertIs(cb(), initial_device)
+
+    async def test_establish_client_defaults_without_provider(self):
+        initial_device = MagicMock()
+        initial_device.name = "AC180P"
+        conn = DeviceConnection("AA:BB:CC:DD:EE:FF")
+
+        with patch(
+            "bluetti_bt_lib.bluetooth.device_connection.establish_connection",
+            new_callable=AsyncMock,
+            return_value=MockClient(),
+        ) as mock_est:
+            await conn._establish_client(initial_device)
+
+        _, kwargs = mock_est.call_args
+        self.assertEqual(kwargs["max_attempts"], 10)
+        self.assertIsNone(kwargs["ble_device_callback"])

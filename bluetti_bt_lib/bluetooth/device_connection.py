@@ -23,9 +23,17 @@ class DeviceConnection:
     - Decrypted Modbus responses are dispatched to the active data_callback.
     """
 
-    def __init__(self, address: str, use_encryption: bool = False) -> None:
+    def __init__(
+        self,
+        address: str,
+        use_encryption: bool = False,
+        ble_device_provider: Callable[[], BLEDevice | None] | None = None,
+        max_attempts: int = 10,
+    ) -> None:
         self._address = address
         self._use_encryption = use_encryption
+        self._ble_device_provider = ble_device_provider
+        self._max_attempts = max_attempts
         self._client: BleakClientWithServiceCache | None = None
         self._encryption = BluettiEncryption()
         self._encrypted_buffer = bytearray()
@@ -102,7 +110,20 @@ class DeviceConnection:
         self._client = None
 
     async def _find_device(self) -> BLEDevice | None:
-        """Scan BLE for the device by address."""
+        """Resolve BLEDevice via provider (e.g. HA habluetooth) or BLE scan."""
+        if self._ble_device_provider is not None:
+            self.logger.debug(
+                "Resolving device %s via ble_device_provider",
+                mac_loggable(self._address),
+            )
+            device = self._ble_device_provider()
+            if device is None:
+                self.logger.warning(
+                    "Device not available from BLE provider: %s",
+                    mac_loggable(self._address),
+                )
+            return device
+
         self.logger.debug("Scanning for device %s", mac_loggable(self._address))
         device = await BleakScanner.find_device_by_address(self._address, timeout=5)
         if device is None:
@@ -114,11 +135,22 @@ class DeviceConnection:
     ) -> BleakClientWithServiceCache:
         """Create and connect a BleakClient using bleak_retry_connector."""
         self.logger.debug("Establishing connection")
+        ble_device_callback: Callable[[], BLEDevice] | None = None
+        if self._ble_device_provider is not None:
+            provider = self._ble_device_provider
+
+            def _fresh_device() -> BLEDevice:
+                fresh = provider()
+                return fresh if fresh is not None else device
+
+            ble_device_callback = _fresh_device
+
         return await establish_connection(
             BleakClientWithServiceCache,
             device,
             device.name or "Unknown Device",
-            max_attempts=10,
+            max_attempts=self._max_attempts,
+            ble_device_callback=ble_device_callback,
         )
 
     async def _subscribe_notifications(self) -> None:

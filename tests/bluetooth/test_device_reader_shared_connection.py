@@ -134,6 +134,8 @@ class TestDeviceReaderSharedConnectionNonEncrypted(unittest.IsolatedAsyncioTestC
         await reader.read()
 
         self.assertEqual(connection.ensure_connected.call_count, 2)
+        self.assertEqual(connection.disconnect.call_count, 2)
+        self.assertIsNone(reader._disconnect_task)
 
     def test_callback_is_none_before_first_read(self):
         client = make_ac180p_client()
