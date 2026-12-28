@@ -2,14 +2,15 @@
 Inofficial Library for basic communication to bluetti powerstations.
 Core functions based on https://github.com/warhammerkid/bluetti_mqtt
 
-The current [Roadmap for this project and repositories using this library can be found here](https://github.com/users/Patrick762/projects/4)
+The current [Roadmap for this project and repositories using this library can be found here](https://github.com/users/Patrick762/projects/4).  
+Fork architecture, PR tracking, and enhancement roadmap live in [`docs/README.md`](docs/README.md).
 
 ## Disclaimer
 This library is provided without any warranty or support by Bluetti. I do not take responsibility for any problems it may cause in all cases. Use it at your own risk.
 
 ## Projects using this library
 
-- [Home Assistant Integration](https://github.com/Patrick762/hassio-bluetti-bt)
+- [Home Assistant Integration (upstream)](https://github.com/Patrick762/hassio-bluetti-bt) / [mzpwr fork](https://github.com/mzpwr/hassio-bluetti-bt)
 - MQTT Server (planned)
 - [UPS Server (NUT compatible)](https://github.com/Patrick762/nut-server-bluetti)
 
@@ -19,8 +20,10 @@ Validated
 
 |Device Name|total_battery_percent|dc_input_power|ac_input_power|dc_output_power|ac_output_power|
 |-----------|---------------------|--------------|--------------|---------------|---------------|
+|AC60       |✅                   |✅            |✅            |✅             |✅             |
 |AC70       |✅                   |✅            |✅            |✅             |✅             |
 |AC180      |✅                   |✅            |✅            |✅             |✅             |
+|AC180P     |✅                   |✅            |✅            |✅             |✅             |
 |EB3A       |✅                   |✅            |✅            |✅             |✅             |
 |EP600      |✅                   |PV            |Grid          |❌             |AC Phases      |
 |Handsfree 1|✅                   |✅            |✅            |✅             |✅             |
@@ -31,17 +34,19 @@ Added and mostly validated by contributors (some are moved here from the HA Inte
 |Device Name|Contributor                                                                            |total_battery_percent|dc_input_power |ac_input_power |dc_output_power|ac_output_power|
 |-----------|---------------------------------------------------------------------------------------|---------------------|---------------|---------------|---------------|---------------|
 |AC2A       |[@ruanmed](https://github.com/ruanmed)                                                 |✅                   |✅             |✅             |✅             |✅             |
-|AC50B      |[@goetzc](https://github.com/goetzc)                                                   |✅                   |❌             |✅             |✅             |✅             |
+|AC50B      |[@goetzc](https://github.com/goetzc), [@JNaytech](https://github.com/JNaytech)         |✅                   |✅             |✅             |✅             |✅             |
+|AC50P      |[@oliren](https://github.com/oliren)                                                   |✅                   |✅             |✅             |✅             |✅             |
 |AC60       |[@mzpwr](https://github.com/mzpwr)                                                     |✅                   |✅             |✅             |✅             |✅             |
 |AC60P      |[@mzpwr](https://github.com/mzpwr)                                                     |✅                   |✅             |✅             |✅             |✅             |
 |AC70P      |[@matthewpucc](https://github.com/matthewpucc)                                         |✅                   |✅             |✅             |✅             |✅             |
-|AC180P     |@Patrick762                                                                            |✅                   |✅             |✅             |✅             |✅             |
+|AC180P     |@Patrick762, [@maitredede](https://github.com/maitredede), [@mzpwr](https://github.com/mzpwr)|✅             |✅             |✅             |✅             |✅             |
 |AC200L     |bluetti-mqtt                                                                           |✅                   |✅             |✅             |✅             |✅             |
 |AC200M     |bluetti-mqtt                                                                           |✅                   |✅             |✅             |✅             |✅             |
 |AC200PL    |[@0x4E4448](https://github.com/0x4E4448)                                               |✅                   |✅             |✅             |✅             |✅             |
 |AC300      |bluetti-mqtt                                                                           |✅                   |✅             |✅             |✅             |✅             |
 |AC500      |bluetti-mqtt                                                                           |✅                   |✅             |✅             |✅             |✅             |
-|AP300      |[@seaburger](https://github.com/seaburger), [@sidieje](https://github.com/sidieje)     |✅                   |✅             |✅             |✅             |✅             |
+|AP300      |[@seaburger](https://github.com/seaburger), [@happytechca](https://github.com/happytechca)|✅                |✅             |✅             |✅             |✅             |
+|CHARGER2   |[@sidieje](https://github.com/sidieje)                                                 |✅                   |✅             |❌             |✅             |❌             |
 |EL30V2     |[@dgudim](https://github.com/dgudim)                                                   |✅                   |✅             |✅             |✅             |✅             |
 |EL100V2    |[@seaburger](https://github.com/seaburger), [lesolas20](https://github.com/lesolas20)  |✅                   |✅             |✅             |✅             |✅             |
 |EL300      |[@suiciety](https://github.com/suiciety)                                               |✅                   |✅             |✅             |✅             |✅             |
@@ -59,17 +64,21 @@ Added and mostly validated by contributors (some are moved here from the HA Inte
 
 Validated:
 
-|Device Name|ctrl_ac|ctrl_dc|
-|-----------|-------|-------|
-|EB3A       |✅     |✅     |
-|EP600      |✅     |❌     |
+|Device Name|ctrl_ac|ctrl_dc|ctrl_charging_mode|ctrl_power_lifting|ctrl_eco (AC/DC)|
+|-----------|-------|-------|------------------|------------------|----------------|
+|AC60       |✅     |✅     |✅                |✅                |✅              |
+|AC180P     |✅     |✅     |✅                |✅                |✅              |
+|EB3A       |✅     |✅     |✅                |✅                |✅              |
+|EP600      |✅     |❌     |❌                |❌                |❌              |
+|Handsfree 1|✅     |✅     |✅                |✅                |✅              |
 
 Added and mostly validated by contributors:
 |Device Name|Contributor                                              |ctrl_ac|ctrl_dc|ctrl_ups_mode|soc_range_start|soc_range_end|
 |-----------|---------------------------------------------------------|-------|-------|-------------|---------------|-------------|
+|AC60P      |[@mzpwr](https://github.com/mzpwr)                       |✅     |✅     |❌           |❌             |❌           |
 |AC200L     |bluetti-mqtt, [@seaburger](https://github.com/seaburger) |✅     |✅     |✅           |❌             |❌           |
+|AP300      |[@happytechca](https://github.com/happytechca)           |✅     |✅     |✅           |✅             |✅           |
 |EL30V2     |[@x3ccd4828](https://github.com/x3ccd4828)               |✅     |✅     |❌           |❌             |❌           |
-|Handsfree 1|[@mzpwr](https://github.com/mzpwr)                       |✅     |✅     |❌           |❌             |❌           |
 |Handsfree 2|[@pablogiaccaglia](https://github.com/pablogiaccaglia)   |✅     |✅     |❌           |❌             |❌           |
 |FP         |[@rgw3d](https://github.com/rgw3d), [@madsciencetist](https://github.com/madsciencetist)|✅     |✅     |✅           |❌             |❌           |
 

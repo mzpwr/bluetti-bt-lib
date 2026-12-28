@@ -1,0 +1,41 @@
+# bluetti-bt-lib Repository Documentation
+
+> **Last Updated:** 2026-12-29  
+> **Repository:** [`mzpwr/bluetti-bt-lib`](https://github.com/mzpwr/bluetti-bt-lib) (`main` @ `2aedfca`, forked from [`Patrick762/bluetti-bt-lib`](https://github.com/Patrick762/bluetti-bt-lib))  
+> **Companion HA Integration Fork:** [`mzpwr/hassio-bluetti-bt`](https://github.com/mzpwr/hassio-bluetti-bt)
+
+This documentation suite provides an architectural, operational, and strategic reference for `mzpwr/bluetti-bt-lib` — including upstream PR reconciliation status, completed fork milestones, confirmed remaining defects, and the prioritized enhancement roadmap.
+
+---
+
+## Documentation Index
+
+| Document | Purpose |
+|----------|---------|
+| **[ARCHITECTURE.md](ARCHITECTURE.md)** | System architecture, BLE/Modbus/ECDH-AES encryption protocols, `DeviceConnection` & `ble_device_provider`, field & enum type system, supported device matrix (34 models / 35 registry keys), CLI tools, and test infrastructure (148 tests). |
+| **[OPEN_PULL_REQUESTS.md](OPEN_PULL_REQUESTS.md)** | Audit of upstream `Patrick762/bluetti-bt-lib` PRs and `mzpwr/bluetti-bt-lib` PRs (#1–#5), showing what has already been integrated into `mzpwr/bluetti-bt-lib` `main` versus what remains open/pending. |
+| **[ENHANCEMENT_ROADMAP.md](ENHANCEMENT_ROADMAP.md)** | Completed vs. remaining technical debt, bugs, and prioritized enhancement waves (Blocks A–C + future device work), plus hardware register discovery guidelines. |
+
+---
+
+## Executive Summary
+
+### What `bluetti-bt-lib` Does
+`bluetti-bt-lib` is an asynchronous Python library built on `bleak` and `bleak-retry-connector` for communicating with Bluetti portable power stations and home backup systems over Bluetooth Low Energy (BLE) using Modbus RTU framing (with optional ECDH + AES-128-CBC encryption). It serves as the core transport and register-parsing layer for [`hassio-bluetti-bt`](https://github.com/mzpwr/hassio-bluetti-bt) and [`nut-server-bluetti`](https://github.com/Patrick762/nut-server-bluetti).
+
+### Key Milestones Completed in `mzpwr/bluetti-bt-lib` (`main` @ `2aedfca`)
+
+1. **Waves 1–4 Upstream PR Consolidation (`2c6be97`–`13b6a43`)**
+   - Integrated critical BLE & encryption fixes (**#98**, **#99**, **#78**, **#81**, Issue **#114** `finally:` cleanup, `asyncio.Event` handshake wait, mutable default argument fixes, `except Exception:`).
+   - Integrated protocol & field extensions: configurable `slave_address` (**#66**), `DecimalField` `offset` (**#108**), `NumberField` + `WorkingMode` (**#61**), `IntField` (**#88**), `SignedDecimalField` (**#104**).
+   - Added shared persistent `DeviceConnection` and unified encrypted `DeviceWriter` (**#60**).
+   - Integrated device additions & register fixes: `AC500` 10× fix (**#75**), `AC50B` DC input (**#101**), `EL300` (**#96**), `FP` (**#106**), `AC50P` (**#110**), `AP300` (**#61**), `CHARGER2` (**#104**), `EP760` (**#88**), `AC180P` (**#108**).
+2. **Hardware-Validated Device PRs (#2, #3, #4)**
+   - **PR #2**: Validated `AC60` / `AC60P` telemetry (`AC_INPUT_VOLTAGE` decimal fix, `DC_INPUT_VOLTAGE/CURRENT`, `AC_OUTPUT_VOLTAGE/FREQUENCY`, `BATTERY_SOH`) and `CTRL_CHARGING_MODE` (`2020`).
+   - **PR #3**: Validated `Handsfree 1` telemetry, encrypted controls (`CTRL_AC`, `CTRL_DC`, `CTRL_CHARGING_MODE`, `CTRL_POWER_LIFTING`, ECO controls), `"H1"` device alias, and encrypted `DeviceWriter` hardening.
+   - **PR #4**: Validated `TIME_REMAINING` (reg `104`, minutes → hours), `AC_INPUT_FREQUENCY/CURRENT`, full ECO controls, and `VER_BMS` on `AC180P`, `AC60`, and `AC60P`.
+3. **Home Assistant Native Bluetooth Compatibility (PR #5 & `2d4dff4`)**
+   - Added `setup.py` fallback version (`"0.1.9"`) so direct GitHub/pip installs from HA `manifest.json` succeed without `LIB_VERSION`.
+   - **PR #5**: Added optional `ble_device_provider` and `max_attempts` to `DeviceConnection` (forwarding `ble_device_callback` to `bleak_retry_connector`) so HA integrations use `bluetooth.async_ble_device_from_address()` instead of raw `BleakScanner` scans, plus synchronous `disconnect()` when `keep_alive_seconds <= 0`.
+4. **Upstream `0.2.0` Context (PR #94)**
+   - Upstream `@Patrick762` continues iterating on `0.2.0` (`importer.py` + `bluetti-registers`). This fork maintains a stable, backward-compatible `0.1.x` line for production Home Assistant use while keeping `mzpwr_scan_and_cli_improvements` open for upstream PR #53.
