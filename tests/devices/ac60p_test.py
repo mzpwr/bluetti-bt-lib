@@ -1,0 +1,76 @@
+import asyncio
+from decimal import Decimal
+import unittest
+
+from bluetti_bt_lib.utils.bleak_client_mock import ClientMockNoEncryption
+from bluetti_bt_lib.devices import AC60P
+from bluetti_bt_lib.enums import ChargingMode
+from bluetti_bt_lib import DeviceReader, FieldName
+
+
+class TestAC60P(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self._createMock()
+
+    def _createMock(self):
+        self.ble_mock = ClientMockNoEncryption()
+
+        self.ble_mock.add_r_int(102, 100)
+        self.ble_mock.add_r_sstr(110, "AC60P", 6)
+        self.ble_mock.add_r_sn(116, 2329000819450)
+
+        self.ble_mock.add_r_int(140, 4)
+        self.ble_mock.add_r_int(142, 40)
+        self.ble_mock.add_r_int(144, 0)
+        self.ble_mock.add_r_int(146, 38)
+
+        self.ble_mock.add_r_int(1213, 0)
+        self.ble_mock.add_r_int(1214, 0)
+        self.ble_mock.add_r_int(1314, 2317)
+        self.ble_mock.add_r_int(1500, 499)
+        self.ble_mock.add_r_int(1511, 2298)
+
+        self.ble_mock.add_r_int(2011, 1)
+        self.ble_mock.add_r_int(2012, 1)
+        self.ble_mock.add_r_int(2020, 1)
+        self.ble_mock.add_r_int(2021, 1)
+
+        self.ble_mock.add_r_int(6006, 89)
+
+    async def test_ac60p(self):
+        device = AC60P()
+        reader = DeviceReader(
+            "00:11:00:11:00:11",
+            device,
+            asyncio.Future,
+            ble_client=self.ble_mock,
+        )
+
+        data = await reader.read()
+
+        self.assertIsNotNone(data)
+        self.assertEqual(data.get(FieldName.BATTERY_SOC.value), 100)
+        self.assertEqual(data.get(FieldName.DEVICE_TYPE.value), "AC60P")
+        self.assertEqual(data.get(FieldName.DC_INPUT_VOLTAGE.value), Decimal("0.0"))
+        self.assertEqual(data.get(FieldName.DC_INPUT_CURRENT.value), Decimal("0.0"))
+        self.assertEqual(data.get(FieldName.AC_INPUT_VOLTAGE.value), Decimal("231.7"))
+        self.assertEqual(data.get(FieldName.AC_OUTPUT_FREQUENCY.value), Decimal("49.9"))
+        self.assertEqual(data.get(FieldName.AC_OUTPUT_VOLTAGE.value), Decimal("229.8"))
+        self.assertEqual(
+            data.get(FieldName.CTRL_CHARGING_MODE.value), ChargingMode.SILENT
+        )
+        self.assertEqual(data.get(FieldName.BATTERY_SOH.value), 89)
+
+    async def test_ac60p_soh_out_of_range(self):
+        self.ble_mock.add_r_int(6006, 0)
+        reader = DeviceReader(
+            "00:11:00:11:00:11",
+            AC60P(),
+            asyncio.Future,
+            ble_client=self.ble_mock,
+        )
+
+        data = await reader.read()
+
+        self.assertIsNotNone(data)
+        self.assertNotIn(FieldName.BATTERY_SOH.value, data)
