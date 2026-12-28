@@ -157,9 +157,12 @@ class DeviceReader:
             finally:
                 if self.connection is not None:
                     self.connection.clear_data_callback()
-                    self._disconnect_task = asyncio.ensure_future(
-                        self._deferred_disconnect()
-                    )
+                    if self.config.keep_alive_seconds > 0:
+                        self._disconnect_task = asyncio.ensure_future(
+                            self._deferred_disconnect()
+                        )
+                    else:
+                        await self.connection.disconnect()
                 else:
                     await self._teardown_standalone_connection()
 
