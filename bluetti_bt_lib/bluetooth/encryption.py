@@ -39,16 +39,33 @@ def hexxor(a: bytes, b: bytes) -> bytes | None:
 
 
 def raw_ecdsa_to_der(sig):
-    # <byte r[32]> <byte s[32]>
+    # Supports standard 64-byte raw <byte r[32]> <byte s[32]>, already DER-encoded
+    # ASN.1 sequences (0x30 ...), and variable-length even raw r||s pairs.
+    sig_bytes = bytes(sig)
 
-    if len(sig) != 64:
+    if len(sig_bytes) >= 8 and sig_bytes[0] == 0x30:
+        try:
+            seq, remainder = der_decoder.decode(sig_bytes)
+            if len(seq) == 2 and (not remainder or all(b == 0 for b in remainder)):
+                out = univ.SequenceOf()
+                out.extend([univ.Integer(int(seq[0])), univ.Integer(int(seq[1]))])
+                return der_encoder.encode(out)
+        except Exception:
+            pass
+
+    if len(sig_bytes) == 64:
+        r_bytes, s_bytes = sig_bytes[:32], sig_bytes[32:]
+    elif 0 < len(sig_bytes) <= 66 and len(sig_bytes) % 2 == 0:
+        half = len(sig_bytes) // 2
+        r_bytes, s_bytes = sig_bytes[:half], sig_bytes[half:]
+    else:
         raise ValueError("ecdsa signature is the wrong size")
 
     seq = univ.SequenceOf()
     seq.extend(
         [
-            univ.Integer(int.from_bytes(sig[:32], "big")),  # r
-            univ.Integer(int.from_bytes(sig[32:], "big")),  # s
+            univ.Integer(int.from_bytes(r_bytes, "big")),  # r
+            univ.Integer(int.from_bytes(s_bytes, "big")),  # s
         ]
     )
     return der_encoder.encode(seq)
@@ -75,14 +92,16 @@ def der_to_raw_ecdsa(sig):
 
 
 def verify_and_extract_signed_data(message, signed_data_suffix: bytes | None):
-    # 64 bytes of data
-    # 64 bytes of signature
-    if len(message) != 128:
+    # 64 bytes of data + 64 bytes raw signature (or 64..72 bytes DER signature)
+    msg_bytes = bytes(message)
+    if len(msg_bytes) < 128 or len(msg_bytes) > 136:
         raise ValueError("Unexpected message length")
+    if signed_data_suffix is None:
+        raise ValueError("Missing signed data suffix")
 
-    data = message[:64]
-    signature = message[64:]
-    signed_data = data.tobytes() + signed_data_suffix
+    data = msg_bytes[:64]
+    signature = msg_bytes[64:]
+    signed_data = data + signed_data_suffix
     der_signature = raw_ecdsa_to_der(signature)
     try:
         key_bytes = bytes.fromhex(PUBLIC_KEY_K2)
@@ -167,15 +186,22 @@ class Message:
         return self.body[2:]
 
     @property
-    def type(self) -> int:
+    def type(self) -> MessageType:
+        if len(self.body) < 1:
+            raise ValueError("Empty message body")
         return MessageType(self.body[0])
 
-    def verify_checksum(self):
+    def verify_checksum(self) -> bool:
+        if len(self.buffer) < 6:
+            _LOGGER.error("Checksum error: message too short")
+            return False
         message_checksum = self.checksum
         computed_checksum = hexsum(self.body, len(message_checksum))
         if computed_checksum != message_checksum:
             _LOGGER.error("Checksum error!")
+            return False
         _LOGGER.debug("Checksum OK")
+        return True
 
 
 class BluettiEncryption:
@@ -218,7 +244,7 @@ class BluettiEncryption:
         decrypted = decryptor.update(encrypted) + decryptor.finalize()
         decrypted = decrypted[:data_len]
 
-        _LOGGER.debug(">PLAIN " + decrypted.hex())
+        _LOGGER.debug("Decrypted %d bytes", len(decrypted))
         return decrypted
 
     def aes_encrypt(self, data: bytes, aes_key: bytes | None, iv: bytes | None):
@@ -237,7 +263,7 @@ class BluettiEncryption:
         encrypted = encryptor.update(data) + encryptor.finalize()
         encrypted = message_header + encrypted
 
-        _LOGGER.debug("PLAIN> " + data.hex())
+        _LOGGER.debug("Encrypted %d bytes", len(data))
         return encrypted
 
     def msg_challenge(self, message: Message) -> bytes | None:
@@ -251,8 +277,7 @@ class BluettiEncryption:
         static_key = bytes.fromhex(LOCAL_AES_KEY)
         self.unsecure_aes_key = hexxor(self.unsecure_aes_iv, static_key)
 
-        _LOGGER.info("Unsecure iv  " + self.unsecure_aes_iv.hex())
-        _LOGGER.info("Unsecure key " + self.unsecure_aes_key.hex())
+        _LOGGER.debug("Derived challenge session key and IV")
 
         body = bytes.fromhex("0204") + self.unsecure_aes_iv[8:12]
         return b"".join([KEX_MAGIC, body, hexsum(body, 2)])
@@ -286,7 +311,7 @@ class BluettiEncryption:
             raise ValueError("Key acceptance response is not 0")
 
         self.secure_aes_key = self.my_privkey.exchange(ec.ECDH(), self.peer_pubkey)
-        _LOGGER.info("Secure key   " + self.secure_aes_key.hex())
+        _LOGGER.debug("Established ECDH shared session key")
 
     def getKeyIv(self):
         return (

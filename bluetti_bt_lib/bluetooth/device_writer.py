@@ -240,6 +240,23 @@ class DeviceWriter:
 
         self._ack_buffer.extend(data)
 
+        # Discard stale/mismatched response headers (e.g. stray READ response)
+        if len(self._ack_buffer) >= 2:
+            expected_slave = self._current_command.slave_address
+            expected_func = self._current_command.register_action.value
+            if self._ack_buffer[0] != expected_slave or self._ack_buffer[1] not in (
+                expected_func,
+                expected_func + 0x80,
+            ):
+                self.logger.warning(
+                    "Discarding mismatched write-ack header (%02x %02x) for %s",
+                    self._ack_buffer[0],
+                    self._ack_buffer[1],
+                    self._current_command,
+                )
+                self._ack_buffer.clear()
+                return
+
         # Fast-path 5-byte Modbus exception frame ([addr][0x86][code][crc_lo][crc_hi])
         if (
             len(self._ack_buffer) >= 5
@@ -249,6 +266,9 @@ class DeviceWriter:
             if self._current_command.is_valid_response(exc_frame):
                 self._ack_future.set_result(exc_frame)
                 return
+            self._ack_buffer.clear()
+            self._ack_future.set_exception(ValueError("Invalid Modbus write ack CRC"))
+            return
 
         expected_size = self._current_command.response_size()
         if len(self._ack_buffer) < expected_size:
@@ -257,7 +277,9 @@ class DeviceWriter:
         frame = bytes(self._ack_buffer[:expected_size])
         if not self._current_command.is_valid_response(frame):
             self._ack_buffer.clear()
-            self._ack_future.set_exception(ValueError("Invalid Modbus write ack CRC"))
+            self._ack_future.set_exception(
+                ValueError("Invalid Modbus write ack frame")
+            )
             return
 
         self._ack_future.set_result(frame)
@@ -315,7 +337,8 @@ class DeviceWriter:
 
     async def _handle_pre_key_message(self, message: Message) -> None:
         """Handle unencrypted handshake messages: challenge and challenge-accepted."""
-        message.verify_checksum()
+        if not message.verify_checksum():
+            return
         try:
             message_type = message.type
         except ValueError:
@@ -364,7 +387,8 @@ class DeviceWriter:
             self._on_write_response(bytes(decrypted.buffer))
             return
 
-        decrypted.verify_checksum()
+        if not decrypted.verify_checksum():
+            return
         try:
             message_type = decrypted.type
         except ValueError:
@@ -389,9 +413,9 @@ class DeviceWriter:
             self.logger.debug("Received peer public key, sending ours")
             try:
                 response = self._encryption.msg_peer_pubkey(decrypted)
-            except InvalidSignature:
+            except (InvalidSignature, ValueError) as err:
                 self.logger.warning(
-                    "Peer pubkey signature rejected, restarting handshake"
+                    "Peer pubkey verification failed (%s), restarting handshake", err
                 )
                 self._encryption.reset()
                 self._encrypted_buffer.clear()

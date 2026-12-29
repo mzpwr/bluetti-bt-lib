@@ -15,6 +15,7 @@ from .fields import (
     DeviceField,
     IntField,
     NumberField,
+    OneWaySwitchField,
     SignedDecimalField,
     FieldName,
     FieldUnit,

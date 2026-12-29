@@ -1,8 +1,8 @@
 # Unified Technical Debt, Known Bugs & Enhancement Roadmap
 
 > **Last Updated:** 2026-12-29  
-> **Core Library Fork:** [`mzpwr/bluetti-bt-lib`](https://github.com/mzpwr/bluetti-bt-lib) (`main` @ `fb960f8`, 163/163 unit tests)  
-> **HA Integration Fork:** [`mzpwr/hassio-bluetti-bt`](https://github.com/mzpwr/hassio-bluetti-bt) (`main` @ `20fac49`, open PR #7 @ `47bd445`)  
+> **Core Library Fork:** [`mzpwr/bluetti-bt-lib`](https://github.com/mzpwr/bluetti-bt-lib) (`Wave 5`, 185/185 unit tests)  
+> **HA Integration Fork:** [`mzpwr/hassio-bluetti-bt`](https://github.com/mzpwr/hassio-bluetti-bt) (`main` @ `705f7ff`)  
 > **Upstream Audited:** `Patrick762/bluetti-bt-lib` (`0e11a80`, 26 open PRs, 60 public forks) · `Patrick762/hassio-bluetti-bt` (`a181c1d`, 9 open PRs, 93 public forks) · `Patrick762/bluetti-registers` (`a0e6ff6`)
 
 This document is the single unified roadmap for both `mzpwr/bluetti-bt-lib` and `mzpwr/hassio-bluetti-bt`. It tracks completed milestones, confirmed defects across both repositories, upstream and public-fork ecosystem intelligence, a 5-device hardware capability matrix, prioritized future waves/phases, and the live hardware register discovery workflow.
@@ -27,7 +27,8 @@ This document is the single unified roadmap for both `mzpwr/bluetti-bt-lib` and 
 | **Validated Owned Devices & Controls** | `AC60`/`AC60P` voltage fix, charging mode, telemetry, ECO, BMS, `TIME_REMAINING`; `AC180P` PV/AC/ECO/BMS/SOH/temp/`TIME_REMAINING`; `Handsfree 1` full telemetry/encrypted controls + `"H1"` alias | PRs #2, #3, #4 |
 | **Upstream Device Additions** | `AC500` 10× fix (#75), `AC50B` DC input (#101), `AC50P` (#110), `AP300` (#61), `CHARGER2` (#104), `EL300` (#96), `EP760` (#88), `FP` (#106) | Wave 4 (`13b6a43`) |
 | **CLI & Packaging** | `bluetti-write` `-e` `store_true` & `-v 0` fixes; `setup.py` fallback version `"0.1.9"` | `2d4dff4` |
-| **Home Assistant Integration Fork** | Synced `mzpwr/hassio-bluetti-bt` with upstream `a181c1d`; merged shared BLE semaphore, native `habluetooth` `ble_device_provider`, encrypted switch/select controls, 4-section UI grouping, `DeviceInfo.name` fixes, `Handsfree 1` config flow fix, valid `>= 3`-char Bluetooth manifest matchers, `en.json`/`de.json` translations, Block A bump (`66c0754`), and PR #7 write-ack bump (`fb960f8`) + removal of 0.5 s pre-disconnect sleep | `mzpwr/hassio-bluetti-bt` PRs #1–#6 (`20fac49`) + PR #7 (`47bd445`) |
+| **Wave 5 — Caching, Recognizer & Protocol Hardening** | Static register session caching (`STATIC_FIELD_NAMES`, 24h TTL `86400 s`, `invalidate_static_cache()`, offline-safe); HA-native `recognize_device(ble_device_provider=..., max_attempts=...)` reusing one `DeviceConnection`; strict Modbus slave/func/byte-count/echo validation & stale-frame discard; zero AES key/IV logging, `verify_checksum() -> bool`, unknown `MessageType` & DER/variable-length ECDSA signature support; `OneWaySwitchField` | Wave 5 |
+| **Home Assistant Integration Fork** | Synced `mzpwr/hassio-bluetti-bt` with upstream `a181c1d`; merged shared BLE semaphore, native `habluetooth` `ble_device_provider`, encrypted switch/select controls, 4-section UI grouping, `DeviceInfo.name` fixes, `Handsfree 1` config flow fix, valid `>= 3`-char Bluetooth manifest matchers, `en.json`/`de.json` translations, Block A bump (`66c0754`), and PR #7 write-ack bump (`fb960f8`) + removal of 0.5 s pre-disconnect sleep | `mzpwr/hassio-bluetti-bt` PRs #1–#7 (`705f7ff`) |
 
 ---
 
@@ -41,9 +42,8 @@ This document is the single unified roadmap for both `mzpwr/bluetti-bt-lib` and 
 | 2 | **Medium** | `bluetti_bt_lib/devices/el10.py` & `el30v2.py` | Community forks (`sidieje`, `nlimper`) report register `1511` mirrors grid input on V2 portables (`EL10`/`EL30V2`/`EL200V2`), while true `AC_OUTPUT_VOLTAGE` is at `1431`; needs live verification on `EL10` and `EL30V2`. Also `EL30V2` uses imprecise `DecimalField(TIME_REMAINING, 104, 4, 167)` instead of `1 / Decimal(60)`. |
 | 3 | **Medium** | `bluetti_bt_lib/scripts/bluetti_parse.py#L36,L47` | **Off-by-1 register offset:** `readall` starts at register `0`, but `bluetti-parse` calls `device.parse(1, ...)`; also lacks `device is None` and `pack_*` guards. |
 | 4 | **Low** | `bluetti_bt_lib/scripts/bluetti_readall.py#L64` | `export_hexdump_file` iterates `range(0, 20, 2)` on 40-char hex strings, truncating every 10-register block in `.txt` hexdumps in half. |
-| 5 | **Low** | `bluetti_bt_lib/bluetooth/encryption.py` | Audit `DEBUG` log statements to guarantee zero AES/ECDH key material is ever logged (`nlimper`); handle unknown `MessageType` bytes and variable-length ECDSA `r`/`s` signatures (`cinderblock`). |
-| 6 | **Low** | `.github/workflows/test.yml` & `setup.py` | CI triggers on `push` only (missing `pull_request`); packaging still uses `setup.py` instead of PEP 621 `pyproject.toml`. |
-| 7 | **Low** | `bluetti_bt_lib/devices/*.py` (`TIME_REMAINING`) | `1 / Decimal(60)` yields repeating decimal strings (e.g. `18.05000000000000000000000000`) in raw HA entity states; optional quantization to 2 decimal places. |
+| 5 | **Low** | `.github/workflows/test.yml` & `setup.py` | CI triggers on `push` only (missing `pull_request`); packaging still uses `setup.py` instead of PEP 621 `pyproject.toml`. |
+| 6 | **Low** | `bluetti_bt_lib/devices/*.py` (`TIME_REMAINING`) | `1 / Decimal(60)` yields repeating decimal strings (e.g. `18.05000000000000000000000000`) in raw HA entity states; optional quantization to 2 decimal places. |
 
 ### 2.2 `mzpwr/hassio-bluetti-bt`
 
@@ -110,18 +110,12 @@ Both upstream `main` branches have had **zero new commits** since `2026-08-30` (
 
 ## 5. Prioritized Enhancement Roadmap — `mzpwr/bluetti-bt-lib`
 
-### Wave 5 — Polling Speed, Proxy Support & Protocol Hardening *(High Priority)*
-1. **Static Register Session Caching** *(inspired by `sidieje`)*
-   - Mark immutable registers (`DEVICE_TYPE`, `DEVICE_SN`, `VER_ARM`, `VER_DSP`, `VER_BMS`, `WIFI_NAME`) as static/cacheable in `DeviceReader` (read once on first successful poll, serve from cache thereafter, with explicit cache-invalidation method).
-   - Cuts ~2 Modbus round-trips per poll (removing isolated `6175` and `110–119` reads on steady-state polls), reducing BLE air-time by ~20%.
-2. **Inject `ble_device_provider` & `max_attempts` into `recognize_device()`** *(inspired by `GuiPoM`)*
-   - Enables HA `config_flow.py` to use `bluetooth.async_ble_device_from_address()` instead of raw `BleakScanner` scans and unlocks ESPHome Bluetooth proxy onboarding.
-3. **Strict Response Matching, Log Scrubbing & Crypto Hardening** *(inspired by `nlimper`, `cinderblock`)*
-   - Validate Modbus response register/length match and discard stale/mismatched frames cleanly.
-   - Audit `encryption.py` / `device_connection.py` to ensure zero AES/ECDH key material is logged.
-   - Handle unknown encryption `MessageType` bytes without raising and accept variable-length ECDSA `r`/`s` signature layouts.
-4. **Add `OneWaySwitchField` (Momentary Actions)** *(inspired by `sidieje`)*
-   - Support momentary write-only actions like `CTRL_POWER_OFF (2013)` for HA `ButtonEntity` rendering.
+### Wave 5 — Polling Speed, Proxy Support & Protocol Hardening *(Done ✅)*
+Completed on branch `feat/wave5-caching-crypto-recognizer` (185/185 unit tests + live hardware verified on `AC60`, `Handsfree 1`, and `EL30V2`):
+1. **Static Register Session Caching** (`BluettiDevice.STATIC_FIELD_NAMES`, `DeviceReaderConfig.cache_static_fields=True`, 24-hour TTL `static_cache_ttl_seconds=86400.0`, `invalidate_static_cache()`, offline-safe).
+2. **HA-Native `recognize_device()`** (`ble_device_provider`, `max_attempts`, single shared `DeviceConnection` across `DEVICE_TYPE` + `DEVICE_SN` reads, guaranteed `disconnect()` in `finally:`).
+3. **Strict Modbus Response Validation & Crypto/Log Hygiene Hardening** (slave/function/byte-count/echo validation + stale-frame discard; zero AES key/IV logging; `verify_checksum() -> bool`; unknown `MessageType` & DER/variable-length ECDSA signature support).
+4. **`OneWaySwitchField`** (`get_one_way_switch_fields()` for HA Phase 2 `button.py`).
 
 ### Wave 6 — Owned 5-Device Probes & Feature Parity *(High Priority)*
 1. **`EL30V2` Full Profile Upgrade:** Live-probe and add community-verified registers (`1315`, `1431`, `2008`, `2067`, `6175`, `NumberField` ECO/SOC controls, `TIME_REMAINING` fix) plus candidate telemetry (`1213/1214`, `1300`, `1500`, `154`, `6006/6007`, `12002`).
@@ -180,11 +174,12 @@ BT 4.0 dongles (`CSR8510 A10`) have tight controller link/buffer limits when jug
 
 ## 8. Recommended Sprint Execution Order
 
-1. **Merge open `mzpwr/hassio-bluetti-bt` [PR #7](https://github.com/mzpwr/hassio-bluetti-bt/pull/7)** (pins `bluetti-bt-lib@fb960f8` write-ack) once the stability soak confirms clean logs.
-2. **Sprint 1 — Reliability & Performance:** `hassio-bluetti-bt` Phase 1 (`max_retries` wiring, failure backoff, `async_unload_entry` + live options reload, edge-triggered logging, `manufacturer_id: 19522`, proxy-safe `config_flow`) + `bluetti-bt-lib` Wave 5 (static register caching, `recognize_device` provider, response validation & log scrubbing).
-3. **Sprint 2 — New Platforms & `EL30V2` Upgrade:** `hassio-bluetti-bt` Phase 2 (`number.py`, `button.py`, fast shared writes, `asyncio.timeout`, double-state-write fix) + live-probe and upgrade `EL30V2` + convert `EL10` writable fields to `NumberField`.
-4. **Sprint 3 — `AC60 + B80P` Pack Discovery & 5-Device Parity:** Live-probe `AC60` with `B80P` connected vs detached for IoT V2 pack support (`pack_slots.py` + `via_device`), then complete the cross-model parity sweep across `AC180P`, `AC60`/`AC60P`, `EL10`, and `Handsfree 1`.
-5. **Sprint 4 — Polish & Community Sync:** `diagnostics.py`, `hassfest`/`HACS` CI, `pyproject.toml`, `AC300`/CLI bugfixes, and selective upstream PRs (`#116`, `#119`, `#121`, `#253`, `#263`).
+1. **Sprint 1 — Reliability & Performance:**
+   - `bluetti-bt-lib` Wave 5 *(Done ✅)* — static register caching (24h TTL), HA-native `recognize_device()`, strict Modbus validation, crypto/log hardening, `OneWaySwitchField`.
+   - `hassio-bluetti-bt` Phase 1 *(Next)* — pin merged Wave 5 commit, `max_retries` wiring, failure backoff + offline-recovery static cache invalidation, `async_unload_entry` + live options reload, edge-triggered logging, `manufacturer_id: 19522`, proxy-safe `config_flow` + manual fallback.
+2. **Sprint 2 — New Platforms & `EL30V2` Upgrade:** `hassio-bluetti-bt` Phase 2 (`number.py`, `button.py`, fast shared writes, `asyncio.timeout`, double-state-write fix) + live-probe and upgrade `EL30V2` + convert `EL10` writable fields to `NumberField`.
+3. **Sprint 3 — `AC60 + B80P` Pack Discovery & 5-Device Parity:** Live-probe `AC60` with `B80P` connected vs detached for IoT V2 pack support (`pack_slots.py` + `via_device`), then complete the cross-model parity sweep across `AC180P`, `AC60`/`AC60P`, `EL10`, and `Handsfree 1`.
+4. **Sprint 4 — Polish & Community Sync:** `diagnostics.py`, `hassfest`/`HACS` CI, `pyproject.toml`, `AC300`/CLI bugfixes, and selective upstream PRs (`#116`, `#119`, `#121`, `#253`, `#263`).
 
 ---
 

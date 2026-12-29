@@ -1,10 +1,14 @@
 import asyncio
 import struct
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from bluetti_bt_lib.devices.ac180p import AC180P
-from bluetti_bt_lib.bluetooth.device_reader import DeviceReader
+from bluetti_bt_lib.bluetooth.device_reader import (
+    DEFAULT_STATIC_CACHE_TTL_SECONDS,
+    DeviceReader,
+    DeviceReaderConfig,
+)
 from bluetti_bt_lib.fields import FieldName
 from bluetti_bt_lib.registers import ReadableRegisters
 from bluetti_bt_lib.registers.DeviceRegister import modbus_crc
@@ -271,3 +275,164 @@ class TestDeviceReaderModbusReassemblyAndValidation(unittest.IsolatedAsyncioTest
             client.requests,
             [(140, 7), (140, 1), (142, 1), (144, 1), (146, 1)],
         )
+
+    async def test_mismatched_stale_response_is_discarded_before_valid_frame(self):
+        reader = DeviceReader(
+            "AA:BB:CC:DD:EE:FF",
+            AC180P(),
+            asyncio.Future,
+        )
+        reader.current_registers = ReadableRegisters(142, 1)
+        reader.notify_future = asyncio.Future()
+        reader.notify_response = bytearray()
+
+        # Stale response with wrong byte count (4 bytes instead of 2)
+        stale_payload = b"\x01\x03\x04\x00\x10\x00\x20"
+        stale_frame = stale_payload + struct.pack("<H", modbus_crc(stale_payload))
+        reader._on_data(stale_frame)
+        self.assertFalse(reader.notify_future.done())
+
+        # Stale response with wrong slave address
+        wrong_slave = b"\x02\x03\x02\x01\x5e"
+        reader._on_data(wrong_slave + struct.pack("<H", modbus_crc(wrong_slave)))
+        self.assertFalse(reader.notify_future.done())
+
+        # Now the genuine matching response arrives
+        good_payload = b"\x01\x03\x02\x01\x5e"
+        good_frame = good_payload + struct.pack("<H", modbus_crc(good_payload))
+        reader._on_data(good_frame)
+
+        self.assertTrue(reader.notify_future.done())
+        self.assertEqual(reader.notify_future.result(), good_frame)
+
+
+class TestDeviceReaderStaticRegisterCaching(unittest.IsolatedAsyncioTestCase):
+    def _make_client(self) -> ChunkedClientMock:
+        client = ChunkedClientMock(chunk_size=20)
+        client.add_r_int(102, 85)
+        client.add_r_int(104, 120)
+        client.add_r_sstr(110, "AC180P", 12)
+        client.add_r_sn(116, 2349001455280)
+        client.add_r_int(142, 350)
+        client.add_r_int(6175, 10304)
+        client.add_r_int(6176, 1)
+        return client
+
+    async def test_second_poll_skips_static_registers_and_serves_cached_values(self):
+        client = self._make_client()
+        connection = MockDeviceConnection(client)
+        reader = DeviceReader(
+            "AA:BB:CC:DD:EE:FF",
+            AC180P(),
+            asyncio.Future,
+            connection=connection,
+        )
+
+        # Poll #1: cold cache -> full coalesced reads (10 blocks including 102..119 & 6175)
+        data1 = await reader.read()
+        self.assertIsNotNone(data1)
+        self.assertEqual(data1.get(FieldName.DEVICE_TYPE.value), "AC180P")
+        self.assertEqual(data1.get(FieldName.DEVICE_SN.value), 2349001455280)
+        self.assertIn(FieldName.VER_BMS.value, data1)
+        self.assertEqual(len(client.requests), 10)
+        self.assertIn((6175, 2), client.requests)
+        self.assertIn((102, 18), client.requests)
+
+        # Update dynamic SOC and run Poll #2: warm cache -> skips 6175 and shrinks 102..119 -> 102..104
+        client.requests.clear()
+        client.add_r_int(102, 84)
+        data2 = await reader.read()
+
+        self.assertIsNotNone(data2)
+        self.assertEqual(data2.get(FieldName.BATTERY_SOC.value), 84)
+        self.assertEqual(data2.get(FieldName.DEVICE_TYPE.value), "AC180P")
+        self.assertEqual(data2.get(FieldName.DEVICE_SN.value), 2349001455280)
+        self.assertEqual(data2.get(FieldName.VER_BMS.value), data1.get(FieldName.VER_BMS.value))
+        self.assertEqual(len(client.requests), 9)
+        self.assertNotIn((6175, 2), client.requests)
+        self.assertIn((102, 3), client.requests)
+
+    async def test_static_cache_expires_after_24h_ttl(self):
+        client = self._make_client()
+        connection = MockDeviceConnection(client)
+        reader = DeviceReader(
+            "AA:BB:CC:DD:EE:FF",
+            AC180P(),
+            asyncio.Future,
+            connection=connection,
+        )
+
+        self.assertEqual(
+            reader.config.static_cache_ttl_seconds, DEFAULT_STATIC_CACHE_TTL_SECONDS
+        )
+        self.assertEqual(DEFAULT_STATIC_CACHE_TTL_SECONDS, 86400.0)
+
+        now = 1000.0
+        with patch.object(reader, "_now", side_effect=lambda: now):
+            await reader.read()
+            self.assertEqual(len(client.requests), 10)
+
+            # 23 hours later: still warm
+            client.requests.clear()
+            now = 1000.0 + 82800.0
+            await reader.read()
+            self.assertEqual(len(client.requests), 9)
+
+            # 24 hours later: expired -> full re-read including 6175
+            client.requests.clear()
+            now = 1000.0 + 86400.0
+            await reader.read()
+            self.assertEqual(len(client.requests), 10)
+            self.assertIn((6175, 2), client.requests)
+
+    async def test_invalidate_static_cache_forces_full_reread(self):
+        client = self._make_client()
+        connection = MockDeviceConnection(client)
+        reader = DeviceReader(
+            "AA:BB:CC:DD:EE:FF",
+            AC180P(),
+            asyncio.Future,
+            connection=connection,
+        )
+
+        await reader.read()
+        client.requests.clear()
+        reader.invalidate_static_cache()
+        await reader.read()
+        self.assertEqual(len(client.requests), 10)
+        self.assertIn((6175, 2), client.requests)
+
+    async def test_offline_poll_returns_none_never_stale_static_cache(self):
+        client = self._make_client()
+        connection = MockDeviceConnection(client)
+        reader = DeviceReader(
+            "AA:BB:CC:DD:EE:FF",
+            AC180P(),
+            asyncio.Future,
+            connection=connection,
+        )
+
+        first = await reader.read()
+        self.assertIsNotNone(first)
+
+        # Simulate device going offline on second poll
+        connection.ensure_connected = AsyncMock(return_value=False)
+        second = await reader.read()
+        self.assertIsNone(second)
+
+    async def test_cache_disabled_always_reads_full_registers(self):
+        client = self._make_client()
+        connection = MockDeviceConnection(client)
+        reader = DeviceReader(
+            "AA:BB:CC:DD:EE:FF",
+            AC180P(),
+            asyncio.Future,
+            config=DeviceReaderConfig(cache_static_fields=False),
+            connection=connection,
+        )
+
+        await reader.read()
+        client.requests.clear()
+        await reader.read()
+        self.assertEqual(len(client.requests), 10)
+        self.assertIn((6175, 2), client.requests)

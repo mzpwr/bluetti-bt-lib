@@ -6,12 +6,14 @@ from bluetti_bt_lib.fields import (
     BoolFieldNonZero,
     EnumField,
     NumberField,
+    OneWaySwitchField,
     SelectField,
     StringField,
     SerialNumberField,
     FieldName,
     SwitchField,
     UIntField,
+    VersionField,
 )
 from bluetti_bt_lib.registers import ReadableRegisters
 
@@ -272,3 +274,48 @@ class TestBluettiDevice(unittest.TestCase):
         pack_regs = device.get_pack_polling_registers()
         self.assertEqual(len(pack_regs), 1)
         self.assertEqual((pack_regs[0].starting_address, pack_regs[0].quantity), (98, 8))
+
+    def test_one_way_switch_fields(self):
+        fields = [
+            OneWaySwitchField(FieldName.CTRL_POWER_OFF, 2013),
+            SwitchField(FieldName.CTRL_AC, 2011),
+            BoolField(FieldName.AC_OUTPUT_ON, 2012),
+        ]
+        device = BluettiDevice(fields=fields)
+
+        self.assertEqual(len(device.get_one_way_switch_fields()), 1)
+        self.assertEqual(len(device.get_switch_fields()), 1)
+        self.assertEqual(len(device.get_bool_fields()), 1)
+        self.assertEqual(len(device.get_sensor_fields()), 0)
+
+        cmd = device.build_write_command(FieldName.CTRL_POWER_OFF.value, True)
+        self.assertIsNotNone(cmd)
+        self.assertEqual(cmd.address, 2013)
+        self.assertEqual(cmd.value, 1)
+
+    def test_static_and_dynamic_polling_registers_split(self):
+        fields = [
+            UIntField(FieldName.BATTERY_SOC, 102),
+            UIntField(FieldName.TIME_REMAINING, 104),
+            StringField(FieldName.DEVICE_TYPE, 110, 6),
+            SerialNumberField(FieldName.DEVICE_SN, 116),
+            UIntField(FieldName.AC_OUTPUT_POWER, 142),
+            VersionField(FieldName.VER_BMS, 6175),
+        ]
+        device = BluettiDevice(fields=fields)
+
+        full = [(r.starting_address, r.quantity) for r in device.get_polling_registers()]
+        dyn = [
+            (r.starting_address, r.quantity)
+            for r in device.get_dynamic_polling_registers()
+        ]
+        static = [
+            (r.starting_address, r.quantity)
+            for r in device.get_static_polling_registers()
+        ]
+
+        # Full includes 102..119 (18 regs), 142 (1 reg), and isolated 6175 (2 regs)
+        self.assertEqual(full, [(102, 18), (142, 1), (6175, 2)])
+        # Dynamic drops static fields: shrinks 102..119 -> 102..104 and removes 6175
+        self.assertEqual(dyn, [(102, 3), (142, 1)])
+        self.assertEqual(static, [(110, 10), (6175, 2)])

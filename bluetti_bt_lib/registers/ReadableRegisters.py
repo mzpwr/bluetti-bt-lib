@@ -21,6 +21,16 @@ class ReadableRegisters(DeviceRegister):
         # 2 byte crc
         return 2 * self.quantity + 5
 
+    def is_valid_response(self, response: bytes) -> bool:
+        if not super().is_valid_response(response):
+            return False
+        if self.is_exception_response(response):
+            return True
+        return (
+            len(response) == self.response_size()
+            and response[2] == 2 * self.quantity
+        )
+
     def parse_response(self, response: bytes):
         return bytes(response[3:-2])
 
