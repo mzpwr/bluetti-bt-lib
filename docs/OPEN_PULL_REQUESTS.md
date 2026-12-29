@@ -1,7 +1,7 @@
 # Pull Requests Audit & Reconciliation Status
 
 > **Last Updated:** 2026-12-29  
-> **Fork Repository:** [`mzpwr/bluetti-bt-lib`](https://github.com/mzpwr/bluetti-bt-lib) (`main` @ `2aedfca`)  
+> **Fork Repository:** [`mzpwr/bluetti-bt-lib`](https://github.com/mzpwr/bluetti-bt-lib) (`main` @ `66c0754`)  
 > **Upstream Repository:** [`Patrick762/bluetti-bt-lib`](https://github.com/Patrick762/bluetti-bt-lib)
 
 ---
@@ -15,6 +15,8 @@
 | [#3](https://github.com/mzpwr/bluetti-bt-lib/pull/3) | `feat(handsfree1)`: validated telemetry/controls, `H1` alias & `DeviceWriter` hardening | ✅ Merged | Added live-validated `Handsfree 1` fields & encrypted controls, `"H1"` alias, and hardened encrypted `DeviceWriter`. |
 | [#4](https://github.com/mzpwr/bluetti-bt-lib/pull/4) | `feat(ac180p/ac60/ac60p)`: time remaining, AC input freq/current, ECO controls & BMS version | ✅ Merged | Added `TIME_REMAINING` (`104`, min→h), `AC_INPUT_FREQUENCY/CURRENT`, full ECO controls, `VER_BMS`, and tests. |
 | [#5](https://github.com/mzpwr/bluetti-bt-lib/pull/5) | `feat(bluetooth)`: `ble_device_provider`, `max_attempts` & synchronous disconnect | ✅ Merged | Enabled Home Assistant `bluetooth.async_ble_device_from_address()` injection into `DeviceConnection`, configurable `max_attempts`, and sync disconnect when `keep_alive_seconds <= 0`. |
+| [#6](https://github.com/mzpwr/bluetti-bt-lib/pull/6) | `docs`: actualize README, architecture, PR audit, and enhancement roadmap | ✅ Merged | Updated `README.md` validated matrices and tracked/actualized `docs/` to match fork `main`. |
+| [#7](https://github.com/mzpwr/bluetti-bt-lib/pull/7) | `feat(bluetooth)`: register block coalescing, GATT cache recovery & Modbus CRC reassembly | ✅ Merged | Implemented Block A: `BluettiDevice` coalescing (`MAX_REGISTER_GAP=8`, `MAX_REGISTER_QUANTITY=40`) + per-field fallback, Issue #111 `use_services_cache=False` retry, and multi-packet Modbus RTU CRC-16 validation (158 tests; live-verified on `AC180P`, `AC60`, `Handsfree 1`). |
 
 ---
 
