@@ -1,6 +1,6 @@
 # Architecture & Technical Reference
 
-This document describes the current architecture of `mzpwr/bluetti-bt-lib` (`main` @ `2aedfca`).
+This document describes the current architecture of `mzpwr/bluetti-bt-lib` (`main` @ `66c0754`).
 
 ---
 
@@ -12,12 +12,12 @@ bluetti-bt-lib/
 │   ├── __init__.py                 # Public exports (BluettiDevice, DeviceConnection, Reader/Writer, Recognizer, build_device, enums, fields)
 │   ├── const.py                    # GATT UUIDs (NOTIFY_UUID=ff01, WRITE_UUID=ff02)
 │   ├── base_devices/               # Protocol base classes
-│   │   ├── bluetti_device.py       # Abstract BluettiDevice (field sorting, parse, write command builder, field classifiers, slave_address)
+│   │   ├── bluetti_device.py       # Abstract BluettiDevice (register block coalescing, parse, write command builder, field classifiers, slave_address)
 │   │   ├── base_device_v1.py       # IoT Protocol V1 base (device type @ 10, SN @ 17, SOC @ 43, pack selector @ 3006)
 │   │   └── base_device_v2.py       # IoT Protocol V2 base (device type @ 110, SN @ 116, SOC @ 102)
 │   ├── bluetooth/                  # BLE transport, connection management, recognition, encryption
-│   │   ├── device_connection.py    # DeviceConnection (shared BleakClient + BluettiEncryption, ble_device_provider, max_attempts, fragment reassembly)
-│   │   ├── device_reader.py        # DeviceReader & DeviceReaderConfig (shared or standalone connect, notify, poll, pack poll, sync/deferred disconnect)
+│   │   ├── device_connection.py    # DeviceConnection (shared BleakClient + BluettiEncryption, ble_device_provider, max_attempts, GATT cache recovery, fragment reassembly)
+│   │   ├── device_reader.py        # DeviceReader & DeviceReaderConfig (shared/standalone connect, Modbus CRC reassembly, exception fallback, sync/deferred disconnect)
 │   │   ├── device_writer.py        # DeviceWriter & DeviceWriterConfig (plain & encrypted writes via shared DeviceConnection or standalone client)
 │   │   ├── device_recognizer.py    # recognize_device() probing V2/V1 × encrypted/plain
 │   │   └── encryption.py           # BluettiEncryption (ECDH SECP256R1 + ECDSA + AES-128-CBC)
@@ -28,7 +28,7 @@ bluetti-bt-lib/
 │   ├── scripts/                    # 6 CLI entrypoints (scan, detect, read, readall, write, parse) + ReadallData
 │   └── utils/                      # device_builder, device_info, privacy (mac_loggable), bleak_client_mock
 ├── docs/                           # Architecture, PR audit, and enhancement roadmap
-├── tests/                          # 36 unittest modules (148 test cases across 6 CI suites)
+├── tests/                          # 36 unittest modules (158 test cases across 6 CI suites)
 ├── .github/workflows/              # test.yml (push CI) & python-publish.yml (release → PyPI)
 ├── Dockerfile.test                 # Containerized unittest runner
 ├── setup.py / requirements.txt     # Packaging (fallback VERSION="0.1.9") & runtime dependencies
@@ -101,11 +101,14 @@ flowchart TD
 `DeviceConnection` owns the `BleakClientWithServiceCache` and `BluettiEncryption` session:
 - **`ble_device_provider`**: Optional `Callable[[], BLEDevice | None]`. When provided (e.g., Home Assistant's `bluetooth.async_ble_device_from_address(hass, address, connectable=True)`), `DeviceConnection` resolves the `BLEDevice` directly from `habluetooth` without starting raw `BleakScanner` scans on `hci0`, and forwards a fresh-device `ble_device_callback` to `bleak_retry_connector.establish_connection()`.
 - **`max_attempts`**: Configurable retry cap passed to `establish_connection()` (defaults to `10` for backward compatibility).
+- **Stale GATT service cache recovery (Issue #111)**: If `start_notify` fails with `BleakCharacteristicNotFoundError` (or `"Characteristic ... was not found"`), `DeviceConnection.connect()` (and standalone `DeviceReader`) disconnects and retries once with `use_services_cache=False` to force fresh GATT service discovery.
 - **Event-driven handshake**: Uses `asyncio.Event` (`_handshake_complete`) created before `start_notify()` so ECDH completes in ~1–1.5 s instead of polling with `sleep(5)`.
 - **Clean teardown**: When `DeviceReaderConfig.keep_alive_seconds <= 0`, `DeviceReader.read()` awaits `connection.disconnect()` synchronously in `finally:` before returning; when `keep_alive_seconds > 0`, it schedules a cancellable deferred disconnect task.
 
-### 3.3 Modbus RTU Framing (`bluetti_bt_lib/registers/`)
-All register operations wrap standard Modbus RTU frames with little-endian Modbus CRC-16 (`crcmod.predefined.mkCrcFun("modbus")`) and configurable `slave_address` (`1` default, `0` for 2nd-gen IoT devices like `AP300`):
+### 3.3 Register Block Coalescing & Modbus RTU Framing (`bluetti_bt_lib/base_devices/` & `registers/`)
+- **Register block coalescing (`BluettiDevice._coalesce_fields`)**: Contiguous or nearby fields within `MAX_REGISTER_GAP = 8` (capped at `MAX_REGISTER_QUANTITY = 40` registers per request) are merged into multi-register `ReadableRegisters` blocks for both device and pack polling, automatically deduplicating overlapping addresses. If any device returns a Modbus exception (`0x83`) or empty response for a multi-field block, `DeviceReader` automatically falls back to reading the individual fields in that range.
+- **Multi-packet Modbus reassembly & CRC-16 validation (`DeviceReader._on_data`)**: Incoming BLE notification packets are buffered until `current_registers.response_size()` bytes arrive (or a valid 5-byte Modbus exception frame is detected), then verified with `is_valid_response()` (CRC-16) before resolving `notify_future`.
+- All register operations wrap standard Modbus RTU frames with little-endian Modbus CRC-16 (`crcmod.predefined.mkCrcFun("modbus")`) and configurable `slave_address` (`1` default, `0` for 2nd-gen IoT devices like `AP300`):
 
 - **Read Holding Registers (`RegisterAction.READ = 0x03`, `ReadableRegisters`)**:
   - Request (8 bytes): `[slave_addr][0x03][start_hi][start_lo][qty_hi][qty_lo][crc_lo][crc_hi]`
@@ -198,7 +201,7 @@ sequenceDiagram
 
 ---
 
-## 5. Supported Device Matrix (`main` @ `2aedfca` — 34 Models / 35 Registry Keys)
+## 5. Supported Device Matrix (`main` @ `66c0754` — 34 Models / 35 Registry Keys)
 
 | Device | Base | Total Fields | Switches | Selects | Numbers | Bools | Slave | Packs | Notes |
 |--------|------|--------------|----------|---------|---------|-------|-------|-------|-------|
@@ -256,7 +259,7 @@ Installed via `console_scripts` in `setup.py`:
 
 ## 7. Testing, CI/CD & Packaging
 
-- **Unit Tests (`tests/`)**: **36 modules, 148 passing tests** across 6 `unittest discover` suites (`tests`, `tests/fields`, `tests/registers`, `tests/base_devices`, `tests/devices`, `tests/bluetooth`).
-  - Covers fields, registers (`slave_address`), encryption key exchange (`key_exchange_test.py`), `DeviceConnection` (callbacks, fragment buffering, `ble_device_provider`, `max_attempts`), `DeviceReader` & `DeviceWriter` shared connections, and dedicated device suites (`ac60`, `ac60p`, `ac180p`, `ap300`, `charger2`, `el10`, `el300`, `ep600`, `ep760`, `ep2000`, `fp`, `handsfree1`).
+- **Unit Tests (`tests/`)**: **36 modules, 158 passing tests** across 6 `unittest discover` suites (`tests`, `tests/fields`, `tests/registers`, `tests/base_devices`, `tests/devices`, `tests/bluetooth`).
+  - Covers fields, registers (`slave_address`), register coalescing & pack coalescing, encryption key exchange (`key_exchange_test.py`), `DeviceConnection` (callbacks, fragment buffering, `ble_device_provider`, `max_attempts`, Issue #111 GATT cache recovery), `DeviceReader` & `DeviceWriter` shared connections (20-byte chunked Modbus reassembly, CRC-16 rejection, Modbus exception fallback), and dedicated device suites (`ac60`, `ac60p`, `ac180p`, `ap300`, `charger2`, `el10`, `el300`, `ep600`, `ep760`, `ep2000`, `fp`, `handsfree1`).
 - **CI (`.github/workflows/test.yml`)**: Runs all 6 unittest suites on `push` (still missing `pull_request` trigger).
 - **Packaging (`setup.py` / `requirements.txt`)**: Fallback `VERSION = os.getenv("LIB_VERSION") or "0.1.9"` supports direct pip/GitHub installs; migration to `pyproject.toml` is tracked in Block C.
