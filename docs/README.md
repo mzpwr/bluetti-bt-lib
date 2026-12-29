@@ -1,8 +1,8 @@
 # bluetti-bt-lib Repository Documentation
 
 > **Last Updated:** 2026-12-29  
-> **Repository:** [`mzpwr/bluetti-bt-lib`](https://github.com/mzpwr/bluetti-bt-lib) (`main` @ `fb960f8`, forked from [`Patrick762/bluetti-bt-lib`](https://github.com/Patrick762/bluetti-bt-lib))  
-> **Companion HA Integration Fork:** [`mzpwr/hassio-bluetti-bt`](https://github.com/mzpwr/hassio-bluetti-bt) (`main` @ `20fac49`, open PR #7 @ `47bd445`)
+> **Repository:** [`mzpwr/bluetti-bt-lib`](https://github.com/mzpwr/bluetti-bt-lib) (`Wave 5` / 185 unit tests, forked from [`Patrick762/bluetti-bt-lib`](https://github.com/Patrick762/bluetti-bt-lib))  
+> **Companion HA Integration Fork:** [`mzpwr/hassio-bluetti-bt`](https://github.com/mzpwr/hassio-bluetti-bt) (`main` @ `705f7ff`)
 
 This documentation suite provides an architectural, operational, and strategic reference for `mzpwr/bluetti-bt-lib` — including upstream PR reconciliation status, completed fork milestones, confirmed remaining defects, and the prioritized enhancement roadmap.
 
@@ -12,7 +12,7 @@ This documentation suite provides an architectural, operational, and strategic r
 
 | Document | Purpose |
 |----------|---------|
-| **[ARCHITECTURE.md](ARCHITECTURE.md)** | System architecture, BLE/Modbus/ECDH-AES encryption protocols, `DeviceConnection` & `ble_device_provider`, register coalescing, GATT cache recovery, Modbus CRC reassembly, write-ack confirmation, field & enum type system, supported device matrix (34 models / 35 registry keys), CLI tools, and test infrastructure (163 tests). |
+| **[ARCHITECTURE.md](ARCHITECTURE.md)** | System architecture, BLE/Modbus/ECDH-AES encryption protocols, `DeviceConnection` & `ble_device_provider`, register coalescing, static register caching, GATT cache recovery, strict Modbus CRC reassembly, write-ack confirmation, field & enum type system (including `OneWaySwitchField`), supported device matrix (34 models / 35 registry keys), CLI tools, and test infrastructure (185 tests). |
 | **[OPEN_PULL_REQUESTS.md](OPEN_PULL_REQUESTS.md)** | Audit of upstream `Patrick762/bluetti-bt-lib` PRs and `mzpwr/bluetti-bt-lib` PRs (#1–#9), showing what has already been integrated into `mzpwr/bluetti-bt-lib` `main` versus what remains open/pending. |
 | **[ENHANCEMENT_ROADMAP.md](ENHANCEMENT_ROADMAP.md)** | Unified roadmap for both `mzpwr/bluetti-bt-lib` and `mzpwr/hassio-bluetti-bt` — completed milestones, confirmed defects, upstream & public-fork ecosystem audit, 5-device hardware capability matrix, prioritized Waves 5–7 / Phases 1–3, and hardware register discovery guidelines. |
 
@@ -23,7 +23,7 @@ This documentation suite provides an architectural, operational, and strategic r
 ### What `bluetti-bt-lib` Does
 `bluetti-bt-lib` is an asynchronous Python library built on `bleak` and `bleak-retry-connector` for communicating with Bluetti portable power stations and home backup systems over Bluetooth Low Energy (BLE) using Modbus RTU framing (with optional ECDH + AES-128-CBC encryption). It serves as the core transport and register-parsing layer for [`hassio-bluetti-bt`](https://github.com/mzpwr/hassio-bluetti-bt) and [`nut-server-bluetti`](https://github.com/Patrick762/nut-server-bluetti).
 
-### Key Milestones Completed in `mzpwr/bluetti-bt-lib` (`main` @ `fb960f8`)
+### Key Milestones Completed in `mzpwr/bluetti-bt-lib`
 
 1. **Waves 1–4 Upstream PR Consolidation (`2c6be97`–`13b6a43`)**
    - Integrated critical BLE & encryption fixes (**#98**, **#99**, **#78**, **#81**, Issue **#114** `finally:` cleanup, `asyncio.Event` handshake wait, mutable default argument fixes, `except Exception:`).
@@ -42,5 +42,11 @@ This documentation suite provides an architectural, operational, and strategic r
    - **Stale GATT Service Cache Recovery (Issue #111)**: Automatically catches missing-characteristic errors (`0000ff01` not found) and retries once with `use_services_cache=False`.
    - **Modbus Multi-Packet Reassembly & CRC-16 Validation**: Buffers multi-packet BLE notification fragments until `response_size()` (or valid 5-byte `0x83` exception frames) and verifies Modbus CRC-16 before resolving futures.
    - **Modbus `0x06` Write-Ack Confirmation (`DeviceWriter`, Issue #105)**: Waits up to `ack_timeout` (default `2.0 s`) for the 8-byte Modbus `0x06` echo (or rejects on 5-byte `0x86` exception / invalid CRC) across both shared `DeviceConnection` and standalone plain/encrypted writes, preventing premature disconnects.
-5. **Upstream `0.2.0` Context (PR #94)**
+5. **Wave 5 — Static Register Caching, HA-Native Recognizer, Strict Modbus & Crypto Hardening**
+   - **Static Register Session Caching (`BluettiDevice`, `DeviceReader`)**: Splits `STATIC_FIELD_NAMES` (`DEVICE_TYPE`, `DEVICE_SN`, `VER_ARM`, `VER_DSP`, `VER_BMS`, `WIFI_NAME`) from dynamic polling blocks with a configurable 24-hour TTL (`static_cache_ttl_seconds = 86400.0`), explicit `invalidate_static_cache()`, and offline safety (never serves stale cache when dynamic reads fail).
+   - **HA-Native `recognize_device()`**: Accepts `ble_device_provider` and `max_attempts`, reuses a single `DeviceConnection` across `DEVICE_TYPE` + `DEVICE_SN` reads, and guarantees disconnect in `finally:`.
+   - **Strict Modbus Response Validation**: Validates slave address, function code, `ReadableRegisters` byte count (`2 * quantity`), and `WriteableRegister` echoed address/value; cleanly discards stale/mismatched frames before resolving futures.
+   - **Crypto & Log Hygiene Hardening**: Removes plaintext AES key/IV hex logging from `encryption.py`, returns `bool` from `Message.verify_checksum()` (dropping corrupt handshake frames), safely handles empty/unknown `MessageType`, and supports variable-length/DER ECDSA signatures (`raw_ecdsa_to_der()`).
+   - **`OneWaySwitchField`**: Adds momentary write-only action field (`get_one_way_switch_fields()`) for Home Assistant `ButtonEntity` support.
+6. **Upstream `0.2.0` Context (PR #94)**
    - Upstream `@Patrick762` continues iterating on `0.2.0` (`importer.py` + `bluetti-registers`). This fork maintains a stable, backward-compatible `0.1.x` line for production Home Assistant use while keeping `mzpwr_scan_and_cli_improvements` open for upstream PR #53.

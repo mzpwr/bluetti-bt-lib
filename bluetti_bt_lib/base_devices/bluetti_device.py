@@ -3,9 +3,11 @@ from typing import Any, List
 from ..registers import ReadableRegisters, WriteableRegister
 from ..fields import (
     DeviceField,
+    FieldName,
     BoolField,
     BoolFieldNonZero,
     SwitchField,
+    OneWaySwitchField,
     SelectField,
     NumberField,
 )
@@ -17,6 +19,17 @@ class BluettiDevice:
     # Coalescing limits for ReadableRegisters polling blocks
     MAX_REGISTER_GAP = 8
     MAX_REGISTER_QUANTITY = 40
+    # Fields whose values are immutable or rarely change (cached per DeviceReader session)
+    STATIC_FIELD_NAMES: frozenset[str] = frozenset(
+        {
+            FieldName.DEVICE_TYPE.value,
+            FieldName.DEVICE_SN.value,
+            FieldName.VER_ARM.value,
+            FieldName.VER_DSP.value,
+            FieldName.VER_BMS.value,
+            FieldName.WIFI_NAME.value,
+        }
+    )
 
     def __init__(
         self,
@@ -31,8 +44,21 @@ class BluettiDevice:
         self.fields.sort(key=lambda f: f.address)
         self.pack_fields.sort(key=lambda f: f.address)
 
+        self.static_fields: List[DeviceField] = [
+            f for f in self.fields if f.name in self.STATIC_FIELD_NAMES
+        ]
+        self.dynamic_fields: List[DeviceField] = [
+            f for f in self.fields if f.name not in self.STATIC_FIELD_NAMES
+        ]
+
         self.polling_registers: List[ReadableRegisters] = self._coalesce_fields(
             self.fields
+        )
+        self.static_polling_registers: List[ReadableRegisters] = (
+            self._coalesce_fields(self.static_fields)
+        )
+        self.dynamic_polling_registers: List[ReadableRegisters] = (
+            self._coalesce_fields(self.dynamic_fields)
         )
         self.pack_polling_registers: List[ReadableRegisters] = []
 
@@ -97,6 +123,14 @@ class BluettiDevice:
     def get_polling_registers(self) -> List[ReadableRegisters]:
         """Returns all registers required to poll device fields"""
         return self.polling_registers
+
+    def get_dynamic_polling_registers(self) -> List[ReadableRegisters]:
+        """Returns registers required to poll non-static device fields"""
+        return self.dynamic_polling_registers
+
+    def get_static_polling_registers(self) -> List[ReadableRegisters]:
+        """Returns registers required to poll static/metadata device fields"""
+        return self.static_polling_registers
 
     def get_pack_polling_registers(self) -> List[ReadableRegisters]:
         """Returns all registers required to poll device battery pack fields"""
@@ -171,6 +205,8 @@ class BluettiDevice:
                 value = field.e[value].value
         elif isinstance(field, SwitchField):
             value = 1 if value else 0
+        elif isinstance(field, OneWaySwitchField):
+            value = field.write_value
         elif isinstance(field, NumberField):
             value = int(value)
         else:
@@ -191,6 +227,10 @@ class BluettiDevice:
         """Returns all switch fields for this device"""
         return [f for f in self.fields if isinstance(f, SwitchField)]
 
+    def get_one_way_switch_fields(self):
+        """Returns all momentary one-way switch (button) fields for this device"""
+        return [f for f in self.fields if isinstance(f, OneWaySwitchField)]
+
     def get_select_fields(self):
         """Returns all select fields for this device"""
         return [f for f in self.fields if isinstance(f, SelectField)]
@@ -207,6 +247,7 @@ class BluettiDevice:
             if not isinstance(f, BoolField)
             and not isinstance(f, BoolFieldNonZero)
             and not isinstance(f, SwitchField)
+            and not isinstance(f, OneWaySwitchField)
             and not isinstance(f, SelectField)
             and not isinstance(f, NumberField)
         ]

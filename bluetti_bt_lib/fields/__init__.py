@@ -9,6 +9,7 @@ from .DecimalField import *
 from .EnumField import *
 from .IntField import *
 from .NumberField import *
+from .OneWaySwitchField import *
 from .SelectField import *
 from .SerialNumberField import *
 from .SignedDecimalField import *

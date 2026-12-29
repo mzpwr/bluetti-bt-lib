@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 import async_timeout
 from typing import Any, Callable, List, cast
 from bleak import BleakClient, BleakScanner
@@ -15,16 +16,23 @@ from ..registers import ReadableRegisters, DeviceRegister
 from ..utils.privacy import mac_loggable
 
 
+DEFAULT_STATIC_CACHE_TTL_SECONDS = 86400.0
+
+
 class DeviceReaderConfig:
     def __init__(
         self,
         timeout: int = 60,
         use_encryption: bool = False,
         keep_alive_seconds: float = 0,
+        cache_static_fields: bool = True,
+        static_cache_ttl_seconds: float | None = DEFAULT_STATIC_CACHE_TTL_SECONDS,
     ):
         self.timeout = timeout
         self.use_encryption = use_encryption
         self.keep_alive_seconds = keep_alive_seconds
+        self.cache_static_fields = cache_static_fields
+        self.static_cache_ttl_seconds = static_cache_ttl_seconds
 
 
 class DeviceReader:
@@ -62,17 +70,53 @@ class DeviceReader:
         self.encryption = BluettiEncryption()
         self.encrypted_buffer = bytearray()
         self._disconnect_task: asyncio.Task[Any] | None = None
+        self._static_cache: dict[str, Any] = {}
+        self._static_cached_at: float | None = None
+
+    def invalidate_static_cache(self) -> None:
+        """Clear cached static fields so the next poll re-reads them."""
+        self._static_cache.clear()
+        self._static_cached_at = None
+
+    def _now(self) -> float:
+        return time.monotonic()
+
+    def _is_static_cache_valid(self) -> bool:
+        if not self.config.cache_static_fields:
+            return False
+        if self._static_cached_at is None:
+            return False
+        ttl = self.config.static_cache_ttl_seconds
+        if ttl is not None:
+            if ttl <= 0:
+                return False
+            if (self._now() - self._static_cached_at) >= ttl:
+                return False
+        return True
 
     async def read(
         self, only_registers: List[ReadableRegisters] | None = None, raw: bool = False
     ) -> dict | None:
-
-        registers = self.bluetti_device.get_polling_registers()
-        pack_registers = self.bluetti_device.get_pack_polling_registers()
+        ttl = self.config.static_cache_ttl_seconds
+        use_static_cache = (
+            only_registers is None
+            and not raw
+            and self.config.cache_static_fields
+            and (ttl is None or ttl > 0)
+            and bool(self.bluetti_device.static_fields)
+            and bool(self.bluetti_device.dynamic_fields)
+        )
+        using_warm_cache = use_static_cache and self._is_static_cache_valid()
 
         if only_registers is not None:
             registers = only_registers
             pack_registers = []
+        elif using_warm_cache:
+            registers = self.bluetti_device.get_dynamic_polling_registers()
+            pack_registers = self.bluetti_device.get_pack_polling_registers()
+        else:
+            registers = self.bluetti_device.get_polling_registers()
+            pack_registers = self.bluetti_device.get_pack_polling_registers()
 
         parsed_data: dict = {}
 
@@ -135,6 +179,18 @@ class DeviceReader:
             # Check if dict is empty
             if not parsed_data:
                 return None
+
+            if use_static_cache:
+                if using_warm_cache:
+                    for key, value in self._static_cache.items():
+                        parsed_data.setdefault(key, value)
+                else:
+                    self._static_cache = {
+                        key: value
+                        for key, value in parsed_data.items()
+                        if key in self.bluetti_device.STATIC_FIELD_NAMES
+                    }
+                    self._static_cached_at = self._now()
 
             return parsed_data
 
@@ -367,6 +423,22 @@ class DeviceReader:
             self.notify_future.set_result(self.notify_response)
             return
 
+        # Discard stale/mismatched response headers (wrong slave or function code)
+        if len(self.notify_response) >= 2:
+            expected_slave = self.current_registers.slave_address
+            expected_func = self.current_registers.register_action.value
+            if self.notify_response[0] != expected_slave or self.notify_response[
+                1
+            ] not in (expected_func, expected_func + 0x80):
+                self.logger.warning(
+                    "Discarding mismatched Modbus response header (%02x %02x) for %s",
+                    self.notify_response[0],
+                    self.notify_response[1],
+                    self.current_registers,
+                )
+                self.notify_response.clear()
+                return
+
         # Fast-path Modbus exception response (5 bytes: [addr][func|0x80][code][crc_lo][crc_hi])
         if (
             len(self.notify_response) >= 5
@@ -378,6 +450,27 @@ class DeviceReader:
             if self.current_registers.is_valid_response(exc_frame):
                 self.notify_future.set_result(exc_frame)
                 return
+            self.logger.warning(
+                "Invalid Modbus exception CRC for %s", self.current_registers
+            )
+            self.notify_response.clear()
+            self.notify_future.set_exception(ValueError("Invalid Modbus CRC"))
+            return
+
+        # Discard stale READ responses whose byte-count doesn't match requested quantity
+        if (
+            isinstance(self.current_registers, ReadableRegisters)
+            and len(self.notify_response) >= 3
+            and self.notify_response[2] != 2 * self.current_registers.quantity
+        ):
+            self.logger.warning(
+                "Discarding Modbus response with mismatched byte count (%d != %d) for %s",
+                self.notify_response[2],
+                2 * self.current_registers.quantity,
+                self.current_registers,
+            )
+            self.notify_response.clear()
+            return
 
         expected_size = self.current_registers.response_size()
         if len(self.notify_response) < expected_size:
@@ -428,21 +521,29 @@ class DeviceReader:
             message = Message(data)
 
             if message.is_pre_key_exchange:
-                message.verify_checksum()
-
-                if message.type == MessageType.CHALLENGE:
-                    challenge_response = self.encryption.msg_challenge(message)
-                    try:
-                        await self.client.write_gatt_char(
-                            WRITE_UUID, challenge_response
-                        )
-                    except BleakError as err:
-                        self.logger.warning(
-                            "Challenge response write failed: %s", err
-                        )
+                if not message.verify_checksum():
                     return
 
-                if message.type == MessageType.CHALLENGE_ACCEPTED:
+                try:
+                    message_type = message.type
+                except ValueError:
+                    self.logger.warning("Unknown pre-key-exchange message type")
+                    return
+
+                if message_type == MessageType.CHALLENGE:
+                    challenge_response = self.encryption.msg_challenge(message)
+                    if challenge_response is not None:
+                        try:
+                            await self.client.write_gatt_char(
+                                WRITE_UUID, challenge_response
+                            )
+                        except BleakError as err:
+                            self.logger.warning(
+                                "Challenge response write failed: %s", err
+                            )
+                    return
+
+                if message_type == MessageType.CHALLENGE_ACCEPTED:
                     self.logger.debug("Challenge accepted")
                     return
 
@@ -490,7 +591,8 @@ class DeviceReader:
                 return
 
             if decrypted.is_pre_key_exchange:
-                decrypted.verify_checksum()
+                if not decrypted.verify_checksum():
+                    return
 
                 try:
                     message_type = decrypted.type
@@ -524,9 +626,10 @@ class DeviceReader:
                         peer_pubkey_response = self.encryption.msg_peer_pubkey(
                             decrypted
                         )
-                    except InvalidSignature:
+                    except (InvalidSignature, ValueError) as err:
                         self.logger.warning(
-                            "Peer pubkey signature rejected, restarting handshake"
+                            "Peer pubkey verification failed (%s), restarting handshake",
+                            err,
                         )
                         self.encryption.reset()
                         self.encrypted_buffer.clear()

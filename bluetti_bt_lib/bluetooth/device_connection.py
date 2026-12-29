@@ -227,7 +227,8 @@ class DeviceConnection:
 
     async def _handle_pre_key_message(self, message: Message) -> None:
         """Handle unencrypted handshake: CHALLENGE and CHALLENGE_ACCEPTED."""
-        message.verify_checksum()
+        if not message.verify_checksum():
+            return
         try:
             message_type = message.type
         except ValueError:
@@ -283,7 +284,8 @@ class DeviceConnection:
         self, decrypted: Message, active_key: bytes | None
     ) -> None:
         """Handle encrypted key exchange messages (including in-band CHALLENGE)."""
-        decrypted.verify_checksum()
+        if not decrypted.verify_checksum():
+            return
         try:
             message_type = decrypted.type
         except ValueError:
@@ -308,9 +310,9 @@ class DeviceConnection:
             self.logger.debug("Received peer public key, sending ours")
             try:
                 response = self._encryption.msg_peer_pubkey(decrypted)
-            except InvalidSignature:
+            except (InvalidSignature, ValueError) as err:
                 self.logger.warning(
-                    "Peer pubkey signature rejected, restarting handshake"
+                    "Peer pubkey verification failed (%s), restarting handshake", err
                 )
                 self._encryption.reset()
                 self._encrypted_buffer.clear()

@@ -105,15 +105,15 @@ class BleakClientMock:
                 if inspect.isawaitable(res):
                     await res
             return
-        content = await self._get_register(addr, val_or_qty)
+        content = await self._get_register(addr, val_or_qty, slave_addr=slave_addr)
         res = self._callback(char_specifier, content)
         if inspect.isawaitable(res):
             await res
 
-    async def _get_register(self, addr: int, size: int):
+    async def _get_register(self, addr: int, size: int, slave_addr: int = 1):
         data = self._bytemap[(addr * 2) : (addr * 2 + size * 2)]
         response = bytearray(len(data) + 5)
-        response[0] = 1
+        response[0] = slave_addr
         response[1] = 3
         response[2] = len(data)
         response[3:-2] = data
