@@ -18,7 +18,7 @@ This document tracks what has already been completed in `mzpwr/bluetti-bt-lib` (
 | **BLE & Encryption Reliability** | Event-driven ECDH handshake wait (`asyncio.Event` instead of `sleep(5)`) | Wave 3 (`7161402`) |
 | **BLE & Encryption Reliability** | Fix `DeviceReader` pack-selector loop variable bug (`pack_selector`) | Wave 3 (`7161402`) |
 | **HA Native Bluetooth** | Add `ble_device_provider` & `max_attempts` to `DeviceConnection` (eliminating raw `BleakScanner` scans on HA `hci0` that conflicted with `habluetooth`/`ef_ble`) + synchronous disconnect when `keep_alive_seconds <= 0` | PR #5 (`2aedfca`) |
-| **Block A — BLE Performance & Hardening** | Register block coalescing (`MAX_REGISTER_GAP=8`, `MAX_REGISTER_QUANTITY=40`, automatic per-field Modbus exception fallback, Issue #68); stale GATT service cache recovery (`use_services_cache=False` single retry, Issue #111); multi-packet Modbus RTU reassembly & CRC-16 validation; `BleakClientMock` `+5` header fix | PR #7 (`66c0754`) |
+| **Block A — BLE Performance & Hardening** | Register block coalescing (`MAX_REGISTER_GAP=8`, `MAX_REGISTER_QUANTITY=40`, automatic per-field Modbus exception fallback, Issue #68); stale GATT service cache recovery (`use_services_cache=False` single retry, Issue #111); multi-packet Modbus RTU reassembly & CRC-16 validation; Modbus `0x06` write-ack confirmation (`DeviceWriterConfig.ack_timeout`, Issue #105); `BleakClientMock` `+5` header & `RegisterAction.WRITE` support | PR #7 (`66c0754`) + Write-Ack PR |
 | **Shared Connection & Encrypted Writes** | Unified `DeviceConnection` + encrypted `DeviceWriter` + `DeviceWriterConfig` export | Wave 3 + PR #3 |
 | **Protocol & Field Types** | Configurable Modbus `slave_address` (PR #66), `IntField` (PR #88), `SignedDecimalField` (PR #104), `NumberField` + `WorkingMode` (PR #61), `DecimalField(offset=...)` (PR #108) | Wave 2 (`8ec8bb0`) |
 | **Validated Devices & Controls** | `AC60`/`AC60P` voltage fix, charging mode, telemetry, ECO, BMS, `TIME_REMAINING`; `AC180P` PV/AC/ECO/BMS/SOH/temp/`TIME_REMAINING`; `Handsfree 1` full telemetry/controls + `"H1"` alias | PRs #2, #3, #4 |
@@ -32,23 +32,21 @@ This document tracks what has already been completed in `mzpwr/bluetti-bt-lib` (
 
 | # | Severity | Location | Issue |
 |---|----------|----------|-------|
-| 1 | **Medium** | `bluetti_bt_lib/bluetooth/device_writer.py` | **Write acknowledgment wait (Issue #105):** does not wait for the Modbus `0x06` echo response before finishing; relies on a fixed sleep in callers. |
-| 2 | **Medium** | `bluetti_bt_lib/devices/ac300.py#L22` | `AC300` defines `POWER_GENERATION` on register `43`, colliding with `BaseDeviceV1`'s `BATTERY_SOC` (`43`) (`POWER_GENERATION` is reg `41` in `bluetti_mqtt`). |
-| 3 | **Medium** | `bluetti_bt_lib/scripts/bluetti_parse.py#L36,L47` | **Off-by-1 register offset:** `readall` starts at register `0`, but `bluetti-parse` calls `device.parse(1, ...)`; also lacks `device is None` and `pack_*` guards. |
-| 4 | **Low** | `bluetti_bt_lib/scripts/bluetti_readall.py#L64` | `export_hexdump_file` iterates `range(0, 20, 2)` on 40-char hex strings, truncating every 10-register block in `.txt` hexdumps in half. |
-| 5 | **Low** | `bluetti_bt_lib/utils/bleak_client_mock.py` | `write_gatt_char` ignores `RegisterAction.WRITE` (read response buffer & header fixed in PR #7). |
-| 6 | **Low** | `.github/workflows/test.yml` & `setup.py` | CI triggers on `push` only (missing `pull_request`); packaging still uses `setup.py` instead of `pyproject.toml`. |
-| 7 | **Low** | `bluetti_bt_lib/devices/*.py` (`TIME_REMAINING`) | `1 / Decimal(60)` yields repeating decimal strings (e.g. `18.05000000000000000000000000`) in raw HA entity states; cosmetic quantization to 2 decimal places is optional. |
+| 1 | **Medium** | `bluetti_bt_lib/devices/ac300.py#L22` | `AC300` defines `POWER_GENERATION` on register `43`, colliding with `BaseDeviceV1`'s `BATTERY_SOC` (`43`) (`POWER_GENERATION` is reg `41` in `bluetti_mqtt`). |
+| 2 | **Medium** | `bluetti_bt_lib/scripts/bluetti_parse.py#L36,L47` | **Off-by-1 register offset:** `readall` starts at register `0`, but `bluetti-parse` calls `device.parse(1, ...)`; also lacks `device is None` and `pack_*` guards. |
+| 3 | **Low** | `bluetti_bt_lib/scripts/bluetti_readall.py#L64` | `export_hexdump_file` iterates `range(0, 20, 2)` on 40-char hex strings, truncating every 10-register block in `.txt` hexdumps in half. |
+| 4 | **Low** | `.github/workflows/test.yml` & `setup.py` | CI triggers on `push` only (missing `pull_request`); packaging still uses `setup.py` instead of `pyproject.toml`. |
+| 5 | **Low** | `bluetti_bt_lib/devices/*.py` (`TIME_REMAINING`) | `1 / Decimal(60)` yields repeating decimal strings (e.g. `18.05000000000000000000000000`) in raw HA entity states; cosmetic quantization to 2 decimal places is optional. |
 
 ---
 
 ## 3. Prioritized Enhancement Roadmap (Next Waves)
 
-### Block A — BLE Performance & Transport Hardening (`bluetti-bt-lib`) — Core Done ✅
+### Block A — BLE Performance & Transport Hardening (`bluetti-bt-lib`) — 100% Done ✅
 - ✅ **Register Block Coalescing (`BluettiDevice`, Issue #68)** — merged in PR #7 (`66c0754`), live-verified on Cherkasy HA (~3–4 s per device).
 - ✅ **Stale GATT Service Cache Recovery (Issue #111)** — merged in PR #7 (`66c0754`).
 - ✅ **Modbus Multi-Packet Reassembly & CRC-16 Validation** — merged in PR #7 (`66c0754`).
-- ⬜ *(Optional)* **Write-Ack Confirmation (Issue #105)** — await Modbus `0x06` write echo response in `DeviceWriter` when subscribed to notifications.
+- ✅ **Write-Ack Confirmation (`DeviceWriter`, Issue #105)** — awaits 8-byte Modbus `0x06` echo / rejects `0x86` exceptions across shared and standalone plain/encrypted writes (live-verified on `AC60` in ~106 ms and encrypted `Handsfree 1` in ~45 ms).
 
 ### Block B — Home Assistant Integration & Reliability (`mzpwr/hassio-bluetti-bt`)
 1. ✅ **Version-controlled fork synced with upstream + live enhancements** (PRs #1–#5 merged into `mzpwr/hassio-bluetti-bt` `main`).

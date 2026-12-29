@@ -1,4 +1,5 @@
 import asyncio
+import struct
 import unittest
 from unittest.mock import AsyncMock, MagicMock
 
@@ -6,6 +7,8 @@ from bluetti_bt_lib.devices.ac180p import AC180P
 from bluetti_bt_lib.bluetooth.device_writer import DeviceWriter, DeviceWriterConfig
 from bluetti_bt_lib.fields import FieldName
 from bluetti_bt_lib.enums import ChargingMode
+from bluetti_bt_lib.registers.DeviceRegister import modbus_crc
+from bluetti_bt_lib.utils.bleak_client_mock import ClientMockNoEncryption
 
 
 class MockClientForWrite:
@@ -154,3 +157,138 @@ class TestDeviceWriterSharedConnectionNonEncrypted(unittest.IsolatedAsyncioTestC
 
         self.assertFalse(ok)
         self.assertEqual(len(client.written_data), 0)
+
+
+class CallbackMockDeviceConnection(MockDeviceConnection):
+    """Shared connection mock supporting set_data_callback/clear_data_callback."""
+
+    def __init__(self, client):
+        super().__init__(client)
+        self.data_callback = None
+
+    def set_data_callback(self, callback):
+        self.data_callback = callback
+
+    def clear_data_callback(self):
+        self.data_callback = None
+
+    def clear_buffer(self):
+        pass
+
+
+class EchoClient(MockClientForWrite):
+    def __init__(self, conn: CallbackMockDeviceConnection, reply_fn=None):
+        super().__init__()
+        self._conn = conn
+        self._reply_fn = reply_fn
+
+    async def write_gatt_char(self, char_specifier, data, response=None):
+        await super().write_gatt_char(char_specifier, data, response=response)
+        if self._conn.data_callback is not None:
+            reply = self._reply_fn(bytes(data)) if self._reply_fn else bytes(data)
+            if reply is not None:
+                self._conn.data_callback(reply)
+
+
+class TestDeviceWriterAckConfirmation(unittest.IsolatedAsyncioTestCase):
+    async def test_shared_write_succeeds_on_valid_modbus_echo_and_clears_callback(self):
+        conn = CallbackMockDeviceConnection(None)
+        client = EchoClient(conn)
+        conn._client = client
+
+        writer = DeviceWriter(
+            bleak_client=None,
+            bluetti_device=AC180P(),
+            config=DeviceWriterConfig(timeout=5, use_encryption=False, ack_timeout=1.0),
+            lock=asyncio.Lock(),
+            connection=conn,
+        )
+
+        ok = await writer.write(FieldName.CTRL_AC.value, True)
+
+        self.assertTrue(ok)
+        self.assertIsNone(conn.data_callback)
+
+    async def test_shared_write_returns_false_on_modbus_exception_0x86(self):
+        def make_exc(_raw: bytes) -> bytes:
+            exc = bytearray(b"\x01\x86\x02\x00\x00")
+            struct.pack_into("<H", exc, -2, modbus_crc(exc[:-2]))
+            return bytes(exc)
+
+        conn = CallbackMockDeviceConnection(None)
+        client = EchoClient(conn, reply_fn=make_exc)
+        conn._client = client
+
+        writer = DeviceWriter(
+            bleak_client=None,
+            bluetti_device=AC180P(),
+            config=DeviceWriterConfig(timeout=5, use_encryption=False, ack_timeout=1.0),
+            lock=asyncio.Lock(),
+            connection=conn,
+        )
+
+        ok = await writer.write(FieldName.CTRL_AC.value, True)
+
+        self.assertFalse(ok)
+        self.assertIsNone(conn.data_callback)
+
+    async def test_shared_write_returns_false_on_corrupted_ack_crc(self):
+        conn = CallbackMockDeviceConnection(None)
+        client = EchoClient(conn, reply_fn=lambda raw: raw[:-2] + b"\xde\xad")
+        conn._client = client
+
+        writer = DeviceWriter(
+            bleak_client=None,
+            bluetti_device=AC180P(),
+            config=DeviceWriterConfig(timeout=5, use_encryption=False, ack_timeout=1.0),
+            lock=asyncio.Lock(),
+            connection=conn,
+        )
+
+        ok = await writer.write(FieldName.CTRL_AC.value, True)
+
+        self.assertFalse(ok)
+        self.assertIsNone(conn.data_callback)
+
+    async def test_shared_write_returns_true_after_ack_timeout_for_non_echo_firmware(self):
+        conn = CallbackMockDeviceConnection(None)
+        client = EchoClient(conn, reply_fn=lambda _raw: None)
+        conn._client = client
+
+        writer = DeviceWriter(
+            bleak_client=None,
+            bluetti_device=AC180P(),
+            config=DeviceWriterConfig(timeout=5, use_encryption=False, ack_timeout=0.05),
+            lock=asyncio.Lock(),
+            connection=conn,
+        )
+
+        ok = await writer.write(FieldName.CTRL_AC.value, True)
+
+        self.assertTrue(ok)
+        self.assertIsNone(conn.data_callback)
+
+    async def test_standalone_unencrypted_write_subscribes_receives_echo_and_stops_notify(self):
+        client = ClientMockNoEncryption()
+        client.is_connected = True
+        client.address = "AA:BB:CC:DD:EE:FF"
+        client.stop_notify = AsyncMock()
+        client.disconnect = AsyncMock()
+
+        writer = DeviceWriter(
+            bleak_client=client,
+            bluetti_device=AC180P(),
+            config=DeviceWriterConfig(timeout=5, use_encryption=False, ack_timeout=1.0),
+            lock=asyncio.Lock(),
+        )
+
+        ok = await writer.write(
+            FieldName.CTRL_CHARGING_MODE.value, ChargingMode.SILENT.name
+        )
+
+        self.assertTrue(ok)
+        # Verify BleakClientMock updated register 2020 to ChargingMode.SILENT (1)
+        val = struct.unpack_from("!H", client._bytemap, 2020 * 2)[0]
+        self.assertEqual(val, ChargingMode.SILENT.value)
+        client.stop_notify.assert_awaited_once()
+        client.disconnect.assert_awaited_once()

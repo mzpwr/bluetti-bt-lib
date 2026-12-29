@@ -8,15 +8,22 @@ from cryptography.exceptions import InvalidSignature
 
 from ..const import NOTIFY_UUID, WRITE_UUID
 from ..base_devices import BluettiDevice
+from ..registers import WriteableRegister
 from ..utils.privacy import mac_loggable
 from .device_connection import DeviceConnection
 from .encryption import AES_BLOCK_SIZE, BluettiEncryption, Message, MessageType
 
 
 class DeviceWriterConfig:
-    def __init__(self, timeout: int = 15, use_encryption: bool = False) -> None:
+    def __init__(
+        self,
+        timeout: int = 15,
+        use_encryption: bool = False,
+        ack_timeout: float = 2.0,
+    ) -> None:
         self.timeout = timeout
         self.use_encryption = use_encryption
+        self.ack_timeout = ack_timeout
 
 
 class DeviceWriter:
@@ -36,6 +43,11 @@ class DeviceWriter:
         self._encryption = BluettiEncryption()
         self._encrypted_buffer = bytearray()
         self._handshake_complete: asyncio.Event | None = None
+        self._ack_buffer = bytearray()
+        self._ack_future: asyncio.Future[bytes] | None = None
+        self._current_command: WriteableRegister | None = None
+        self._registered_shared_callback = False
+        self._subscribed_plain_notify = False
 
         if connection is not None:
             address = connection.address
@@ -62,10 +74,10 @@ class DeviceWriter:
                     if client is None:
                         self.logger.error("No active BLE client for write")
                         return False
+                    await_ack = await self._prepare_ack_listener(client, command)
                     await client.write_gatt_char(WRITE_UUID, command_bytes)
-                    if self.connection is None and self.config.use_encryption:
-                        # Allow device to process encrypted write before disconnect
-                        await asyncio.sleep(0.5)
+                    if await_ack:
+                        return await self._await_write_ack(command)
                     self.logger.debug("Write successful")
                     return True
             except TimeoutError:
@@ -140,19 +152,140 @@ class DeviceWriter:
             raise TimeoutError("Encryption handshake timed out")
         self.logger.debug("Encryption handshake complete")
 
-    async def _cleanup(self) -> None:
+    async def _prepare_ack_listener(
+        self, client: BleakClient, command: WriteableRegister
+    ) -> bool:
+        """Prepare notification listener for Modbus 0x06 write echo (Issue #105)."""
+        self._current_command = command
+        self._ack_buffer.clear()
+        self._ack_future = None
+        self._registered_shared_callback = False
+
+        if self.config.ack_timeout <= 0:
+            return False
+
         if self.connection is not None:
+            if not hasattr(self.connection, "set_data_callback"):
+                return False
+            if hasattr(self.connection, "clear_buffer"):
+                self.connection.clear_buffer()
+            self._ack_future = asyncio.get_running_loop().create_future()
+            self.connection.set_data_callback(self._on_write_response)
+            self._registered_shared_callback = True
+            return True
+
+        # Standalone mode
+        if self.config.use_encryption:
+            # Already subscribed to NOTIFY_UUID during _complete_encryption_handshake
+            self._ack_future = asyncio.get_running_loop().create_future()
+            return True
+
+        if not hasattr(client, "start_notify"):
+            return False
+
+        try:
+            self._ack_future = asyncio.get_running_loop().create_future()
+            await client.start_notify(NOTIFY_UUID, self._on_plain_notification)
+            self._subscribed_plain_notify = True
+            return True
+        except Exception as err:
+            self.logger.debug(
+                "Could not subscribe for write ack notifications: %s", err
+            )
+            self._ack_future = None
+            return False
+
+    async def _await_write_ack(self, command: WriteableRegister) -> bool:
+        """Wait for Modbus 0x06 echo (or 0x86 exception) up to ack_timeout."""
+        if self._ack_future is None:
+            return True
+        try:
+            frame = await asyncio.wait_for(
+                self._ack_future, timeout=self.config.ack_timeout
+            )
+        except asyncio.TimeoutError:
+            self.logger.warning(
+                "No write ack received within %.1fs for %s",
+                self.config.ack_timeout,
+                command,
+            )
+            return True
+        except ValueError as err:
+            self.logger.warning("Write ack validation failed for %s: %s", command, err)
+            return False
+
+        if command.is_exception_response(frame):
+            exc_code = frame[2] if len(frame) > 2 else 0
+            self.logger.warning(
+                "Write rejected by device (Modbus exception 0x%02x) for %s",
+                exc_code,
+                command,
+            )
+            return False
+
+        self.logger.debug("Write acknowledged (%s)", command)
+        return True
+
+    def _on_plain_notification(self, _sender: int, data: bytearray) -> None:
+        self._on_write_response(bytes(data))
+
+    def _on_write_response(self, data: bytes) -> None:
+        """Buffer and validate incoming Modbus 0x06 echo or 0x86 exception frame."""
+        if (
+            self._ack_future is None
+            or self._ack_future.done()
+            or self._current_command is None
+        ):
+            return
+
+        self._ack_buffer.extend(data)
+
+        # Fast-path 5-byte Modbus exception frame ([addr][0x86][code][crc_lo][crc_hi])
+        if (
+            len(self._ack_buffer) >= 5
+            and self._current_command.is_exception_response(bytes(self._ack_buffer))
+        ):
+            exc_frame = bytes(self._ack_buffer[:5])
+            if self._current_command.is_valid_response(exc_frame):
+                self._ack_future.set_result(exc_frame)
+                return
+
+        expected_size = self._current_command.response_size()
+        if len(self._ack_buffer) < expected_size:
+            return
+
+        frame = bytes(self._ack_buffer[:expected_size])
+        if not self._current_command.is_valid_response(frame):
+            self._ack_buffer.clear()
+            self._ack_future.set_exception(ValueError("Invalid Modbus write ack CRC"))
+            return
+
+        self._ack_future.set_result(frame)
+
+    async def _cleanup(self) -> None:
+        self._ack_future = None
+        self._current_command = None
+        self._ack_buffer.clear()
+        if self.connection is not None:
+            if self._registered_shared_callback and hasattr(
+                self.connection, "clear_data_callback"
+            ):
+                self.connection.clear_data_callback()
+            self._registered_shared_callback = False
             return  # Shared connection outlives this write — do not touch it
         await self._teardown_own_connection()
 
     async def _teardown_own_connection(self) -> None:
         """Stop notifications, reset encryption, and disconnect own client."""
+        if (self.config.use_encryption or self._subscribed_plain_notify) and (
+            self.client is not None
+        ):
+            try:
+                await self.client.stop_notify(NOTIFY_UUID)
+            except Exception:
+                pass
+        self._subscribed_plain_notify = False
         if self.config.use_encryption:
-            if self.client is not None:
-                try:
-                    await self.client.stop_notify(NOTIFY_UUID)
-                except Exception:
-                    pass
             self._encryption.reset()
             self._encrypted_buffer.clear()
         if self.client is not None:
@@ -228,6 +361,7 @@ class DeviceWriter:
             return
 
         if not decrypted.is_pre_key_exchange:
+            self._on_write_response(bytes(decrypted.buffer))
             return
 
         decrypted.verify_checksum()
