@@ -14,6 +14,9 @@ from ..fields import (
 class BluettiDevice:
     # Modbus slave address; override in subclasses (e.g., AP300 uses 0)
     slave_address = 1
+    # Coalescing limits for ReadableRegisters polling blocks
+    MAX_REGISTER_GAP = 8
+    MAX_REGISTER_QUANTITY = 40
 
     def __init__(
         self,
@@ -28,21 +31,68 @@ class BluettiDevice:
         self.fields.sort(key=lambda f: f.address)
         self.pack_fields.sort(key=lambda f: f.address)
 
-        self.polling_registers: List[ReadableRegisters] = []
+        self.polling_registers: List[ReadableRegisters] = self._coalesce_fields(
+            self.fields
+        )
         self.pack_polling_registers: List[ReadableRegisters] = []
-
-        for f in self.fields:
-            group = ReadableRegisters(f.address, f.size, self.slave_address)
-            self.polling_registers.append(group)
 
         # Check if we even have battery pack fields defined
         if len(self.pack_fields) == 0 or max_packs == 0:
             return
 
         # Optimize amount of registers to separately request
-        for f in self.pack_fields:
-            group = ReadableRegisters(f.address, f.size, self.slave_address)
-            self.pack_polling_registers.append(group)
+        self.pack_polling_registers = self._coalesce_fields(self.pack_fields)
+
+    def _coalesce_fields(
+        self, fields: List[DeviceField]
+    ) -> List[ReadableRegisters]:
+        """Merge contiguous or nearby fields into range reads respecting Modbus limits."""
+        if not fields:
+            return []
+
+        ordered = sorted(fields, key=lambda f: f.address)
+        groups: List[ReadableRegisters] = []
+        start = ordered[0].address
+        end = start + ordered[0].size
+
+        for field in ordered[1:]:
+            f_start = field.address
+            f_end = field.address + field.size
+            candidate_end = max(end, f_end)
+            if (
+                f_start - end <= self.MAX_REGISTER_GAP
+                and candidate_end - start <= self.MAX_REGISTER_QUANTITY
+            ):
+                end = candidate_end
+            else:
+                groups.append(
+                    ReadableRegisters(start, end - start, self.slave_address)
+                )
+                start, end = f_start, f_end
+
+        groups.append(ReadableRegisters(start, end - start, self.slave_address))
+        return groups
+
+    def get_individual_registers_for_range(
+        self,
+        starting_address: int,
+        quantity: int,
+        pack: bool = False,
+    ) -> List[ReadableRegisters]:
+        """Return single-field ReadableRegisters covering fields within a range."""
+        source = self.pack_fields if pack else self.fields
+        r = range(starting_address, starting_address + quantity)
+        seen: set[tuple[int, int]] = set()
+        result: List[ReadableRegisters] = []
+        for f in source:
+            if f.address in r and f.address + f.size - 1 in r:
+                key = (f.address, f.size)
+                if key not in seen:
+                    seen.add(key)
+                    result.append(
+                        ReadableRegisters(f.address, f.size, self.slave_address)
+                    )
+        return result
 
     def get_polling_registers(self) -> List[ReadableRegisters]:
         """Returns all registers required to poll device fields"""

@@ -101,10 +101,10 @@ class BleakClientMock:
 
     async def _get_register(self, addr: int, size: int):
         data = self._bytemap[(addr * 2) : (addr * 2 + size * 2)]
-        response = bytearray(len(data) + 4)
-        response[0] = 0
-        response[1] = 0
-        response[2] = 0
+        response = bytearray(len(data) + 5)
+        response[0] = 1
+        response[1] = 3
+        response[2] = len(data)
         response[3:-2] = data
         struct.pack_into("<H", response, -2, modbus_crc(response[:-2]))
         return response

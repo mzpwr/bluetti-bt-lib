@@ -3,7 +3,7 @@ import logging
 import async_timeout
 from typing import Any, Callable, List, cast
 from bleak import BleakClient, BleakScanner
-from bleak.exc import BleakError
+from bleak.exc import BleakCharacteristicNotFoundError, BleakError
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
 from cryptography.exceptions import InvalidSignature
 
@@ -93,25 +93,9 @@ class DeviceReader:
                     self.logger.debug("Notification handler setup complete")
 
                     for register in registers:
-                        body = register.parse_response(
-                            await self._async_send_command(register)
+                        await self._read_register_into(
+                            register, parsed_data, raw=raw
                         )
-
-                        self.logger.debug("Raw data: %s", body)
-
-                        if raw:
-                            d = {}
-                            d[register.starting_address] = body
-                            parsed_data.update(d)
-                            continue
-
-                        parsed = self.bluetti_device.parse(
-                            register.starting_address, body
-                        )
-
-                        self.logger.debug("Parsed data: %s", parsed)
-
-                        parsed_data.update(parsed)
 
                     for pack in range(1, self.bluetti_device.max_packs + 1):
                         pack_selector = self.bluetti_device.get_pack_selector(pack)
@@ -123,27 +107,9 @@ class DeviceReader:
                         await asyncio.sleep(3)
 
                         for register in pack_registers:
-                            body = register.parse_response(
-                                await self._async_send_command(register)
+                            await self._read_register_into(
+                                register, parsed_data, raw=raw, pack_num=pack
                             )
-
-                            self.logger.debug("Raw data: %s", body)
-
-                            if raw:
-                                d = {}
-                                d[register.starting_address] = body
-                                parsed_data.update(d)
-                                continue
-
-                            parsed = self.bluetti_device.parse(
-                                register.starting_address,
-                                body,
-                                pack_num=pack,
-                            )
-
-                            self.logger.debug("Parsed data: %s", parsed)
-
-                            parsed_data.update(parsed)
 
             except TimeoutError:
                 self.logger.warning("Timeout")
@@ -172,6 +138,83 @@ class DeviceReader:
 
             return parsed_data
 
+    async def _read_register_into(
+        self,
+        register: ReadableRegisters,
+        parsed_data: dict,
+        raw: bool = False,
+        pack_num: int | None = None,
+    ) -> None:
+        """Read a ReadableRegisters block and parse into parsed_data.
+
+        If a coalesced multi-field range returns a Modbus exception (e.g. an
+        unmapped register inside a coalesced gap), automatically fall back to
+        reading the individual fields covered by that range.
+        """
+        response = await self._async_send_command(register)
+
+        if not raw and (
+            not response or register.is_exception_response(response)
+        ):
+            individual = self.bluetti_device.get_individual_registers_for_range(
+                register.starting_address,
+                register.quantity,
+                pack=pack_num is not None,
+            )
+            if len(individual) > 1:
+                self.logger.debug(
+                    "Coalesced read %s returned %s; falling back to %d individual reads",
+                    register,
+                    "Modbus exception" if response else "empty response",
+                    len(individual),
+                )
+                for sub_reg in individual:
+                    sub_resp = await self._async_send_command(sub_reg)
+                    if not sub_resp or sub_reg.is_exception_response(sub_resp):
+                        continue
+                    sub_body = sub_reg.parse_response(sub_resp)
+                    self.logger.debug("Raw data: %s", sub_body)
+                    parsed = (
+                        self.bluetti_device.parse(
+                            sub_reg.starting_address, sub_body, pack_num=pack_num
+                        )
+                        if pack_num is not None
+                        else self.bluetti_device.parse(
+                            sub_reg.starting_address, sub_body
+                        )
+                    )
+                    self.logger.debug("Parsed data: %s", parsed)
+                    parsed_data.update(parsed)
+                return
+
+        if register.is_exception_response(response):
+            self.logger.debug("Modbus exception response for %s", register)
+            return
+
+        body = register.parse_response(response)
+        self.logger.debug("Raw data: %s", body)
+
+        if raw:
+            parsed_data[register.starting_address] = body
+            return
+
+        parsed = (
+            self.bluetti_device.parse(
+                register.starting_address, body, pack_num=pack_num
+            )
+            if pack_num is not None
+            else self.bluetti_device.parse(register.starting_address, body)
+        )
+        self.logger.debug("Parsed data: %s", parsed)
+        parsed_data.update(parsed)
+
+    @staticmethod
+    def _is_missing_characteristic_error(err: Exception) -> bool:
+        if isinstance(err, BleakCharacteristicNotFoundError):
+            return True
+        msg = str(err).lower()
+        return "characteristic" in msg and "was not found" in msg
+
     async def _connect_via_shared_connection(self) -> None:
         """Use an existing DeviceConnection instead of creating a new one."""
         connected = await self.connection.ensure_connected()
@@ -188,28 +231,47 @@ class DeviceReader:
         if self.ble_client:
             self.device = None
             self.client = self.ble_client
+            if not self.has_notifier:
+                await self.client.start_notify(NOTIFY_UUID, self._notification_handler)
+                self.has_notifier = True
         else:
-            self.device = await BleakScanner.find_device_by_address(
-                self.mac, timeout=5
-            )
+            for use_services_cache in (True, False):
+                self.device = await BleakScanner.find_device_by_address(
+                    self.mac, timeout=5
+                )
 
-            if self.device is None:
-                self.logger.error("Device not found")
-                raise BleakError("Device not found")
+                if self.device is None:
+                    self.logger.error("Device not found")
+                    raise BleakError("Device not found")
 
-            self.logger.debug("Connecting to device")
-            self.client = await establish_connection(
-                BleakClientWithServiceCache,
-                self.device,
-                self.device.name or "Unknown Device",
-                max_attempts=10,
-            )
+                self.logger.debug("Connecting to device")
+                self.client = await establish_connection(
+                    BleakClientWithServiceCache,
+                    self.device,
+                    self.device.name or "Unknown Device",
+                    max_attempts=10,
+                    use_services_cache=use_services_cache,
+                )
+                self.logger.debug("Connected to device")
 
-        self.logger.debug("Connected to device")
-
-        if not self.has_notifier:
-            await self.client.start_notify(NOTIFY_UUID, self._notification_handler)
-            self.has_notifier = True
+                try:
+                    if not self.has_notifier:
+                        await self.client.start_notify(
+                            NOTIFY_UUID, self._notification_handler
+                        )
+                        self.has_notifier = True
+                    break
+                except BleakError as err:
+                    if use_services_cache and self._is_missing_characteristic_error(
+                        err
+                    ):
+                        self.logger.warning(
+                            "GATT characteristic not found (%s); retrying without service cache",
+                            err,
+                        )
+                        await self._teardown_standalone_connection()
+                        continue
+                    raise
 
         while (
             self.config.use_encryption
@@ -291,7 +353,7 @@ class DeviceReader:
         return command_bytes
 
     def _on_data(self, data: bytes) -> None:
-        """Receive a decrypted Modbus response from shared connection or standalone handler."""
+        """Receive a Modbus response (reassembling multi-packet BLE frames and validating CRC)."""
         if self.notify_future is None:
             return
 
@@ -300,7 +362,44 @@ class DeviceReader:
             return
 
         self.notify_response.extend(data)
-        self.notify_future.set_result(self.notify_response)
+
+        if self.current_registers is None:
+            self.notify_future.set_result(self.notify_response)
+            return
+
+        # Fast-path Modbus exception response (5 bytes: [addr][func|0x80][code][crc_lo][crc_hi])
+        if (
+            len(self.notify_response) >= 5
+            and self.current_registers.is_exception_response(
+                bytes(self.notify_response)
+            )
+        ):
+            exc_frame = bytes(self.notify_response[:5])
+            if self.current_registers.is_valid_response(exc_frame):
+                self.notify_future.set_result(exc_frame)
+                return
+
+        expected_size = self.current_registers.response_size()
+        if len(self.notify_response) < expected_size:
+            self.logger.debug(
+                "Buffering Modbus fragment: %d/%d bytes",
+                len(self.notify_response),
+                expected_size,
+            )
+            return
+
+        frame = bytes(self.notify_response[:expected_size])
+        if not self.current_registers.is_valid_response(frame):
+            self.logger.warning(
+                "Invalid Modbus CRC for %s (%d bytes)",
+                self.current_registers,
+                len(frame),
+            )
+            self.notify_response.clear()
+            self.notify_future.set_exception(ValueError("Invalid Modbus CRC"))
+            return
+
+        self.notify_future.set_result(frame)
 
     def _calculate_expected_encrypted_length(self, buffer: bytearray) -> int | None:
         """Calculate expected total length of an encrypted message."""

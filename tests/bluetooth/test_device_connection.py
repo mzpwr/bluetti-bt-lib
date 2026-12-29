@@ -2,6 +2,8 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from bleak.exc import BleakCharacteristicNotFoundError, BleakError
+
 from bluetti_bt_lib.bluetooth.device_connection import DeviceConnection
 
 
@@ -215,3 +217,89 @@ class TestDeviceConnectionBleDeviceProvider(unittest.IsolatedAsyncioTestCase):
         _, kwargs = mock_est.call_args
         self.assertEqual(kwargs["max_attempts"], 10)
         self.assertIsNone(kwargs["ble_device_callback"])
+        self.assertTrue(kwargs["use_services_cache"])
+
+
+class TestDeviceConnectionGattCacheRecovery(unittest.IsolatedAsyncioTestCase):
+    async def test_connect_retries_without_service_cache_on_missing_characteristic(self):
+        fake_device = MagicMock()
+        fake_device.name = "EL10"
+        stale_client = MagicMock()
+        stale_client.is_connected = True
+        stale_client.start_notify = AsyncMock(
+            side_effect=BleakCharacteristicNotFoundError("0000ff01-0000-1000-8000-00805f9b34fb")
+        )
+        stale_client.stop_notify = AsyncMock()
+        stale_client.disconnect = AsyncMock()
+
+        fresh_client = MagicMock()
+        fresh_client.is_connected = True
+        fresh_client.start_notify = AsyncMock()
+        fresh_client.stop_notify = AsyncMock()
+        fresh_client.disconnect = AsyncMock()
+
+        conn = DeviceConnection(
+            "AA:BB:CC:DD:EE:FF",
+            ble_device_provider=MagicMock(return_value=fake_device),
+        )
+
+        with patch(
+            "bluetti_bt_lib.bluetooth.device_connection.establish_connection",
+            new_callable=AsyncMock,
+            side_effect=[stale_client, fresh_client],
+        ) as mock_est:
+            ok = await conn.connect()
+
+        self.assertTrue(ok)
+        self.assertEqual(mock_est.call_count, 2)
+        self.assertTrue(mock_est.call_args_list[0].kwargs["use_services_cache"])
+        self.assertFalse(mock_est.call_args_list[1].kwargs["use_services_cache"])
+        stale_client.disconnect.assert_awaited_once()
+        self.assertIs(conn.client, fresh_client)
+
+    async def test_connect_returns_false_when_uncached_retry_also_missing_characteristic(self):
+        fake_device = MagicMock()
+        fake_device.name = "EL10"
+        bad_client = MagicMock()
+        bad_client.is_connected = True
+        bad_client.start_notify = AsyncMock(
+            side_effect=BleakError(
+                "Characteristic 0000ff01-0000-1000-8000-00805f9b34fb was not found!"
+            )
+        )
+        bad_client.stop_notify = AsyncMock()
+        bad_client.disconnect = AsyncMock()
+
+        conn = DeviceConnection(
+            "AA:BB:CC:DD:EE:FF",
+            ble_device_provider=MagicMock(return_value=fake_device),
+        )
+
+        with patch(
+            "bluetti_bt_lib.bluetooth.device_connection.establish_connection",
+            new_callable=AsyncMock,
+            return_value=bad_client,
+        ) as mock_est:
+            ok = await conn.connect()
+
+        self.assertFalse(ok)
+        self.assertEqual(mock_est.call_count, 2)
+        self.assertIsNone(conn.client)
+
+    async def test_connect_does_not_retry_uncached_on_unrelated_bleak_error(self):
+        fake_device = MagicMock()
+        fake_device.name = "EL10"
+        conn = DeviceConnection(
+            "AA:BB:CC:DD:EE:FF",
+            ble_device_provider=MagicMock(return_value=fake_device),
+        )
+
+        with patch(
+            "bluetti_bt_lib.bluetooth.device_connection.establish_connection",
+            new_callable=AsyncMock,
+            side_effect=BleakError("Input/output error"),
+        ) as mock_est:
+            ok = await conn.connect()
+
+        self.assertFalse(ok)
+        self.assertEqual(mock_est.call_count, 1)
