@@ -1,6 +1,7 @@
 """Bleak Mock Client for unittests."""
 
 from decimal import Decimal
+import inspect
 import struct
 import sys
 from typing import Awaitable, Callable, List, Union
@@ -95,9 +96,19 @@ class BleakClientMock:
         data: Buffer,
         response: bool = None,
     ) -> None:
-        cmd = struct.unpack_from("!HHHH", data)
-        content = await self._get_register(cmd[1], cmd[2])
-        await self._callback(char_specifier, content)
+        raw = bytes(data)
+        slave_addr, func_code, addr, val_or_qty = struct.unpack_from("!BBHH", raw)
+        if func_code == 6:  # RegisterAction.WRITE
+            self.add_r_int(addr, val_or_qty)
+            if hasattr(self, "_callback") and self._callback is not None:
+                res = self._callback(char_specifier, bytearray(raw))
+                if inspect.isawaitable(res):
+                    await res
+            return
+        content = await self._get_register(addr, val_or_qty)
+        res = self._callback(char_specifier, content)
+        if inspect.isawaitable(res):
+            await res
 
     async def _get_register(self, addr: int, size: int):
         data = self._bytemap[(addr * 2) : (addr * 2 + size * 2)]

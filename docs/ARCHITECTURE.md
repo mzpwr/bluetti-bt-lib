@@ -18,7 +18,7 @@ bluetti-bt-lib/
 │   ├── bluetooth/                  # BLE transport, connection management, recognition, encryption
 │   │   ├── device_connection.py    # DeviceConnection (shared BleakClient + BluettiEncryption, ble_device_provider, max_attempts, GATT cache recovery, fragment reassembly)
 │   │   ├── device_reader.py        # DeviceReader & DeviceReaderConfig (shared/standalone connect, Modbus CRC reassembly, exception fallback, sync/deferred disconnect)
-│   │   ├── device_writer.py        # DeviceWriter & DeviceWriterConfig (plain & encrypted writes via shared DeviceConnection or standalone client)
+│   │   ├── device_writer.py        # DeviceWriter & DeviceWriterConfig (plain & encrypted writes with Modbus 0x06 ack confirmation)
 │   │   ├── device_recognizer.py    # recognize_device() probing V2/V1 × encrypted/plain
 │   │   └── encryption.py           # BluettiEncryption (ECDH SECP256R1 + ECDSA + AES-128-CBC)
 │   ├── devices/                    # 34 device classes (35 registry keys incl. "H1" alias) + DEVICES registry + DEVICE_NAME_RE
@@ -28,7 +28,7 @@ bluetti-bt-lib/
 │   ├── scripts/                    # 6 CLI entrypoints (scan, detect, read, readall, write, parse) + ReadallData
 │   └── utils/                      # device_builder, device_info, privacy (mac_loggable), bleak_client_mock
 ├── docs/                           # Architecture, PR audit, and enhancement roadmap
-├── tests/                          # 36 unittest modules (158 test cases across 6 CI suites)
+├── tests/                          # 36 unittest modules (163 test cases across 6 CI suites)
 ├── .github/workflows/              # test.yml (push CI) & python-publish.yml (release → PyPI)
 ├── Dockerfile.test                 # Containerized unittest runner
 ├── setup.py / requirements.txt     # Packaging (fallback VERSION="0.1.9") & runtime dependencies
@@ -108,6 +108,7 @@ flowchart TD
 ### 3.3 Register Block Coalescing & Modbus RTU Framing (`bluetti_bt_lib/base_devices/` & `registers/`)
 - **Register block coalescing (`BluettiDevice._coalesce_fields`)**: Contiguous or nearby fields within `MAX_REGISTER_GAP = 8` (capped at `MAX_REGISTER_QUANTITY = 40` registers per request) are merged into multi-register `ReadableRegisters` blocks for both device and pack polling, automatically deduplicating overlapping addresses. If any device returns a Modbus exception (`0x83`) or empty response for a multi-field block, `DeviceReader` automatically falls back to reading the individual fields in that range.
 - **Multi-packet Modbus reassembly & CRC-16 validation (`DeviceReader._on_data`)**: Incoming BLE notification packets are buffered until `current_registers.response_size()` bytes arrive (or a valid 5-byte Modbus exception frame is detected), then verified with `is_valid_response()` (CRC-16) before resolving `notify_future`.
+- **Write-ack confirmation (`DeviceWriter`, Issue #105)**: `DeviceWriterConfig.ack_timeout` (default `2.0 s`, set `0` to disable) waits for the 8-byte Modbus `0x06` echo (verified by CRC-16) over shared `DeviceConnection` notifications or standalone `NOTIFY_UUID` subscriptions, returning `False` on `0x86` Modbus exceptions or invalid CRC while falling back cleanly for non-echoing firmware.
 - All register operations wrap standard Modbus RTU frames with little-endian Modbus CRC-16 (`crcmod.predefined.mkCrcFun("modbus")`) and configurable `slave_address` (`1` default, `0` for 2nd-gen IoT devices like `AP300`):
 
 - **Read Holding Registers (`RegisterAction.READ = 0x03`, `ReadableRegisters`)**:
@@ -259,7 +260,7 @@ Installed via `console_scripts` in `setup.py`:
 
 ## 7. Testing, CI/CD & Packaging
 
-- **Unit Tests (`tests/`)**: **36 modules, 158 passing tests** across 6 `unittest discover` suites (`tests`, `tests/fields`, `tests/registers`, `tests/base_devices`, `tests/devices`, `tests/bluetooth`).
-  - Covers fields, registers (`slave_address`), register coalescing & pack coalescing, encryption key exchange (`key_exchange_test.py`), `DeviceConnection` (callbacks, fragment buffering, `ble_device_provider`, `max_attempts`, Issue #111 GATT cache recovery), `DeviceReader` & `DeviceWriter` shared connections (20-byte chunked Modbus reassembly, CRC-16 rejection, Modbus exception fallback), and dedicated device suites (`ac60`, `ac60p`, `ac180p`, `ap300`, `charger2`, `el10`, `el300`, `ep600`, `ep760`, `ep2000`, `fp`, `handsfree1`).
+- **Unit Tests (`tests/`)**: **36 modules, 163 passing tests** across 6 `unittest discover` suites (`tests`, `tests/fields`, `tests/registers`, `tests/base_devices`, `tests/devices`, `tests/bluetooth`).
+  - Covers fields, registers (`slave_address`), register coalescing & pack coalescing, encryption key exchange (`key_exchange_test.py`), `DeviceConnection` (callbacks, fragment buffering, `ble_device_provider`, `max_attempts`, Issue #111 GATT cache recovery), `DeviceReader` & `DeviceWriter` shared/standalone connections (20-byte chunked Modbus reassembly, CRC-16 rejection, Modbus exception fallback, `0x06` write-ack echo & `0x86` rejection), and dedicated device suites (`ac60`, `ac60p`, `ac180p`, `ap300`, `charger2`, `el10`, `el300`, `ep600`, `ep760`, `ep2000`, `fp`, `handsfree1`).
 - **CI (`.github/workflows/test.yml`)**: Runs all 6 unittest suites on `push` (still missing `pull_request` trigger).
 - **Packaging (`setup.py` / `requirements.txt`)**: Fallback `VERSION = os.getenv("LIB_VERSION") or "0.1.9"` supports direct pip/GitHub installs; migration to `pyproject.toml` is tracked in Block C.
