@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock
 from bluetti_bt_lib.devices.ac180p import AC180P
 from bluetti_bt_lib.bluetooth.device_reader import DeviceReader
 from bluetti_bt_lib.fields import FieldName
+from bluetti_bt_lib.registers import ReadableRegisters
+from bluetti_bt_lib.registers.DeviceRegister import modbus_crc
 from bluetti_bt_lib.utils.bleak_client_mock import ClientMockNoEncryption
 
 
@@ -149,3 +151,123 @@ class TestDeviceReaderSharedConnectionNonEncrypted(unittest.IsolatedAsyncioTestC
         )
 
         self.assertIsNone(client._data_callback)
+
+
+class ChunkedClientMock(MockClientForSharedConnection):
+    """Splits Modbus RTU responses into 20-byte BLE ATT MTU fragments."""
+
+    def __init__(self, chunk_size: int = 20):
+        super().__init__()
+        self.chunk_size = chunk_size
+        self.requests: list[tuple[int, int]] = []
+
+    async def write_gatt_char(self, char_specifier, data, response=None):
+        cmd = struct.unpack_from("!HHHH", data)
+        addr, qty = cmd[1], cmd[2]
+        self.requests.append((addr, qty))
+        content = bytes(await self._get_register(addr, qty))
+        if self._data_callback is not None:
+            for i in range(0, len(content), self.chunk_size):
+                self._data_callback(content[i : i + self.chunk_size])
+
+
+class ExceptionOnRangeClientMock(MockClientForSharedConnection):
+    """Returns a Modbus exception for multi-register reads, succeeds for single fields."""
+
+    def __init__(self):
+        super().__init__()
+        self.requests: list[tuple[int, int]] = []
+
+    async def write_gatt_char(self, char_specifier, data, response=None):
+        cmd = struct.unpack_from("!HHHH", data)
+        addr, qty = cmd[1], cmd[2]
+        self.requests.append((addr, qty))
+        if qty > 1 and addr == 140:
+            # Modbus illegal data address exception: [slave=1][0x83][code=0x02][crc]
+            exc = bytearray(b"\x01\x83\x02\x00\x00")
+            struct.pack_into("<H", exc, -2, modbus_crc(exc[:-2]))
+            if self._data_callback is not None:
+                self._data_callback(bytes(exc))
+            return
+        content = bytes(await self._get_register(addr, qty))
+        if self._data_callback is not None:
+            self._data_callback(content)
+
+
+class TestDeviceReaderModbusReassemblyAndValidation(unittest.IsolatedAsyncioTestCase):
+    async def test_multi_packet_unencrypted_modbus_reassembly(self):
+        client = ChunkedClientMock(chunk_size=20)
+        client.add_r_int(102, 85)
+        client.add_r_int(104, 120)
+        client.add_r_sstr(110, "AC180P", 12)
+        client.add_r_sn(116, 2349001455280)
+        client.add_r_int(142, 350)
+        client.add_r_int(140, 12)
+        client.add_r_int(144, 0)
+        client.add_r_int(146, 362)
+        connection = MockDeviceConnection(client)
+
+        reader = DeviceReader(
+            "AA:BB:CC:DD:EE:FF",
+            AC180P(),
+            asyncio.Future,
+            connection=connection,
+        )
+
+        data = await reader.read()
+
+        self.assertIsNotNone(data)
+        self.assertEqual(data.get(FieldName.BATTERY_SOC.value), 85)
+        self.assertEqual(data.get(FieldName.DEVICE_TYPE.value), "AC180P")
+        self.assertEqual(data.get(FieldName.DEVICE_SN.value), 2349001455280)
+        self.assertEqual(data.get(FieldName.AC_OUTPUT_POWER.value), 350)
+        self.assertEqual(data.get(FieldName.DC_OUTPUT_POWER.value), 12)
+        self.assertEqual(data.get(FieldName.AC_INPUT_POWER.value), 362)
+        # Coalesced AC180P should issue far fewer than 28 requests (10 blocks)
+        self.assertEqual(len(client.requests), 10)
+
+    async def test_invalid_modbus_crc_is_rejected(self):
+        reader = DeviceReader(
+            "AA:BB:CC:DD:EE:FF",
+            AC180P(),
+            asyncio.Future,
+        )
+        reader.current_registers = ReadableRegisters(142, 1)
+        reader.notify_future = asyncio.Future()
+        reader.notify_response = bytearray()
+
+        # 7 bytes with bogus CRC
+        bad_frame = b"\x01\x03\x02\x01\x5e\xde\xad"
+        reader._on_data(bad_frame)
+
+        self.assertTrue(reader.notify_future.done())
+        with self.assertRaises(ValueError):
+            reader.notify_future.result()
+
+    async def test_coalesced_modbus_exception_falls_back_to_individual_fields(self):
+        client = ExceptionOnRangeClientMock()
+        client.add_r_int(140, 15)
+        client.add_r_int(142, 220)
+        client.add_r_int(144, 50)
+        client.add_r_int(146, 180)
+        connection = MockDeviceConnection(client)
+
+        reader = DeviceReader(
+            "AA:BB:CC:DD:EE:FF",
+            AC180P(),
+            asyncio.Future,
+            connection=connection,
+        )
+
+        data = await reader.read(only_registers=[ReadableRegisters(140, 7)])
+
+        self.assertIsNotNone(data)
+        self.assertEqual(data.get(FieldName.DC_OUTPUT_POWER.value), 15)
+        self.assertEqual(data.get(FieldName.AC_OUTPUT_POWER.value), 220)
+        self.assertEqual(data.get(FieldName.DC_INPUT_POWER.value), 50)
+        self.assertEqual(data.get(FieldName.AC_INPUT_POWER.value), 180)
+        # First tried coalesced (140, 7), then fell back to 4 single-register reads
+        self.assertEqual(
+            client.requests,
+            [(140, 7), (140, 1), (142, 1), (144, 1), (146, 1)],
+        )

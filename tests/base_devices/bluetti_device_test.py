@@ -11,6 +11,7 @@ from bluetti_bt_lib.fields import (
     SerialNumberField,
     FieldName,
     SwitchField,
+    UIntField,
 )
 from bluetti_bt_lib.registers import ReadableRegisters
 
@@ -219,3 +220,55 @@ class TestBluettiDevice(unittest.TestCase):
         self.assertEqual(bytes(device.get_polling_registers()[0])[0], 0)
         cmd = device.build_write_command(FieldName.CTRL_AC.value, True)
         self.assertEqual(bytes(cmd)[0], 0)
+
+    def test_coalesce_contiguous_and_small_gap_fields(self):
+        fields = [
+            UIntField(FieldName.BATTERY_SOC, 102),
+            UIntField(FieldName.TIME_REMAINING, 104),  # gap 1
+            StringField(FieldName.DEVICE_TYPE, 110, 6),  # gap 5 -> total 102..115 (14 regs)
+            UIntField(FieldName.DC_OUTPUT_POWER, 140),  # gap 24 > MAX_REGISTER_GAP
+            UIntField(FieldName.AC_OUTPUT_POWER, 142),  # gap 1
+        ]
+        device = BluettiDevice(fields)
+        regs = device.get_polling_registers()
+        self.assertEqual(len(regs), 2)
+        self.assertEqual((regs[0].starting_address, regs[0].quantity), (102, 14))
+        self.assertEqual((regs[1].starting_address, regs[1].quantity), (140, 3))
+
+    def test_coalesce_respects_max_register_quantity(self):
+        fields = [
+            UIntField(FieldName.DC_OUTPUT_POWER, addr)
+            for addr in range(100, 160, 5)
+        ]
+        device = BluettiDevice(fields)
+        regs = device.get_polling_registers()
+        self.assertGreater(len(regs), 1)
+        for r in regs:
+            self.assertLessEqual(r.quantity, BluettiDevice.MAX_REGISTER_QUANTITY)
+
+    def test_coalesce_deduplicates_overlapping_addresses(self):
+        fields = [
+            SwitchField(FieldName.CTRL_AC, 2011),
+            BoolFieldNonZero(FieldName.AC_OUTPUT_ON, 2011),
+            SwitchField(FieldName.CTRL_DC, 2012),
+        ]
+        device = BluettiDevice(fields)
+        regs = device.get_polling_registers()
+        self.assertEqual(len(regs), 1)
+        self.assertEqual((regs[0].starting_address, regs[0].quantity), (2011, 2))
+        indiv = device.get_individual_registers_for_range(2011, 2)
+        self.assertEqual(
+            [(r.starting_address, r.quantity) for r in indiv],
+            [(2011, 1), (2012, 1)],
+        )
+
+    def test_coalesce_pack_fields(self):
+        pack_fields = [
+            UIntField(FieldName.PACK_VOLTAGE, 98),
+            UIntField(FieldName.PACK_BATTERY_SOC, 99),
+            StringField(FieldName.PACK_TYPE, 100, 6),
+        ]
+        device = BluettiDevice(fields=[], pack_fields=pack_fields, max_packs=2)
+        pack_regs = device.get_pack_polling_registers()
+        self.assertEqual(len(pack_regs), 1)
+        self.assertEqual((pack_regs[0].starting_address, pack_regs[0].quantity), (98, 8))

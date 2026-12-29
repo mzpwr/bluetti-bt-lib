@@ -4,7 +4,7 @@ from typing import Callable
 
 from bleak import BleakScanner
 from bleak.backends.device import BLEDevice
-from bleak.exc import BleakError
+from bleak.exc import BleakCharacteristicNotFoundError, BleakError
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
 from cryptography.exceptions import InvalidSignature
 
@@ -71,27 +71,56 @@ class DeviceConnection:
         """Clear any partial encrypted fragment buffer before sending a new command."""
         self._encrypted_buffer.clear()
 
-    async def connect(self) -> bool:
-        """Scan for device, establish connection, run ECDH handshake if needed."""
+    @staticmethod
+    def _is_missing_characteristic_error(err: Exception) -> bool:
+        """Detect stale BlueZ GATT service cache errors (Issue #111)."""
+        if isinstance(err, BleakCharacteristicNotFoundError):
+            return True
+        msg = str(err).lower()
+        return "characteristic" in msg and "was not found" in msg
+
+    async def _connect_once(self, use_services_cache: bool) -> bool:
+        """Establish BLE client, subscribe to notifications, and run handshake."""
         self._encryption.reset()
         self._encrypted_buffer.clear()
-        try:
-            device = await self._find_device()
-            if device is None:
-                return False
-            self._client = await self._establish_client(device)
-            if self._use_encryption:
-                # Create event before subscribing so an immediate CHALLENGE cannot race it.
-                self._handshake_complete = asyncio.Event()
-            await self._subscribe_notifications()
-            if self._use_encryption:
-                await self._wait_for_handshake()
-            self.logger.debug("Connected successfully")
-            return True
-        except (BleakError, TimeoutError, asyncio.TimeoutError) as err:
-            self.logger.warning("Connection failed: %s", err)
-            await self.disconnect()
+        device = await self._find_device()
+        if device is None:
             return False
+        self._client = await self._establish_client(
+            device, use_services_cache=use_services_cache
+        )
+        if self._use_encryption:
+            # Create event before subscribing so an immediate CHALLENGE cannot race it.
+            self._handshake_complete = asyncio.Event()
+        await self._subscribe_notifications()
+        if self._use_encryption:
+            await self._wait_for_handshake()
+        self.logger.debug("Connected successfully")
+        return True
+
+    async def connect(self) -> bool:
+        """Resolve device, establish connection, run ECDH handshake if needed.
+
+        Automatically retries once with use_services_cache=False when a missing
+        GATT characteristic indicates a stale BlueZ service cache (Issue #111).
+        """
+        for use_services_cache in (True, False):
+            try:
+                return await self._connect_once(
+                    use_services_cache=use_services_cache
+                )
+            except (BleakError, TimeoutError, asyncio.TimeoutError) as err:
+                if use_services_cache and self._is_missing_characteristic_error(err):
+                    self.logger.warning(
+                        "GATT characteristic not found (%s); retrying without service cache",
+                        err,
+                    )
+                    await self.disconnect()
+                    continue
+                self.logger.warning("Connection failed: %s", err)
+                await self.disconnect()
+                return False
+        return False
 
     async def ensure_connected(self) -> bool:
         """Reconnect if the connection was dropped."""
@@ -131,7 +160,7 @@ class DeviceConnection:
         return device
 
     async def _establish_client(
-        self, device: BLEDevice
+        self, device: BLEDevice, use_services_cache: bool = True
     ) -> BleakClientWithServiceCache:
         """Create and connect a BleakClient using bleak_retry_connector."""
         self.logger.debug("Establishing connection")
@@ -151,6 +180,7 @@ class DeviceConnection:
             device.name or "Unknown Device",
             max_attempts=self._max_attempts,
             ble_device_callback=ble_device_callback,
+            use_services_cache=use_services_cache,
         )
 
     async def _subscribe_notifications(self) -> None:
