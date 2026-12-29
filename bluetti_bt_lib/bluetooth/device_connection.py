@@ -39,6 +39,7 @@ class DeviceConnection:
         self._encrypted_buffer = bytearray()
         self._handshake_complete: asyncio.Event | None = None
         self._data_callback: Callable[[bytes], None] | None = None
+        self._force_uncached_next: bool = False
         self.logger = logging.getLogger(
             f"{__name__}.{mac_loggable(address).replace(':', '_')}"
         )
@@ -71,6 +72,31 @@ class DeviceConnection:
         """Clear any partial encrypted fragment buffer before sending a new command."""
         self._encrypted_buffer.clear()
 
+    def invalidate_services_cache(self) -> None:
+        """Force the next connect() to bypass cached GATT services."""
+        self._force_uncached_next = True
+
+    def _verify_required_characteristics(self) -> None:
+        """Verify both NOTIFY_UUID and WRITE_UUID exist in resolved GATT services."""
+        if self._client is None:
+            return
+        services = getattr(self._client, "services", None)
+        get_char = getattr(services, "get_characteristic", None)
+        if not callable(get_char):
+            return
+        for uuid in (NOTIFY_UUID, WRITE_UUID):
+            if get_char(uuid) is None:
+                raise BleakCharacteristicNotFoundError(uuid)
+
+    async def _clear_client_cache(self) -> None:
+        """Best-effort clear of BlueZ/Bleak GATT service cache."""
+        if self._client is None or not hasattr(self._client, "clear_cache"):
+            return
+        try:
+            await self._client.clear_cache()
+        except Exception as err:
+            self.logger.debug("Could not clear GATT service cache: %s", err)
+
     @staticmethod
     def _is_missing_characteristic_error(err: Exception) -> bool:
         """Detect stale BlueZ GATT service cache errors (Issue #111)."""
@@ -89,6 +115,7 @@ class DeviceConnection:
         self._client = await self._establish_client(
             device, use_services_cache=use_services_cache
         )
+        self._verify_required_characteristics()
         if self._use_encryption:
             # Create event before subscribing so an immediate CHALLENGE cannot race it.
             self._handshake_complete = asyncio.Event()
@@ -102,19 +129,25 @@ class DeviceConnection:
         """Resolve device, establish connection, run ECDH handshake if needed.
 
         Automatically retries once with use_services_cache=False when a missing
-        GATT characteristic indicates a stale BlueZ service cache (Issue #111).
+        GATT characteristic indicates a stale BlueZ service cache (Issue #111),
+        or skips cached services immediately after invalidate_services_cache().
         """
-        for use_services_cache in (True, False):
+        cache_attempts = (False,) if self._force_uncached_next else (True, False)
+        for use_services_cache in cache_attempts:
             try:
-                return await self._connect_once(
+                connected = await self._connect_once(
                     use_services_cache=use_services_cache
                 )
+                if connected:
+                    self._force_uncached_next = False
+                return connected
             except (BleakError, TimeoutError, asyncio.TimeoutError) as err:
                 if use_services_cache and self._is_missing_characteristic_error(err):
                     self.logger.warning(
                         "GATT characteristic not found (%s); retrying without service cache",
                         err,
                     )
+                    await self._clear_client_cache()
                     await self.disconnect()
                     continue
                 self.logger.warning("Connection failed: %s", err)

@@ -1,7 +1,7 @@
 import asyncio
 import struct
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from bluetti_bt_lib.devices.ac180p import AC180P
 from bluetti_bt_lib.bluetooth.device_reader import (
@@ -436,3 +436,40 @@ class TestDeviceReaderStaticRegisterCaching(unittest.IsolatedAsyncioTestCase):
         await reader.read()
         self.assertEqual(len(client.requests), 10)
         self.assertIn((6175, 2), client.requests)
+
+
+class TestDeviceReaderGattErrorFastAbort(unittest.IsolatedAsyncioTestCase):
+    async def test_bleak_error_aborts_immediately_logs_detail_and_invalidates_cache(self):
+        from bleak.exc import BleakCharacteristicNotFoundError
+
+        class FailingWriteClient(MockClientForSharedConnection):
+            def __init__(self):
+                super().__init__()
+                self.write_calls = 0
+
+            async def write_gatt_char(self, char_specifier, data, response=None):
+                self.write_calls += 1
+                raise BleakCharacteristicNotFoundError(
+                    "0000ff02-0000-1000-8000-00805f9b34fb"
+                )
+
+        client = FailingWriteClient()
+        connection = MockDeviceConnection(client)
+        connection.invalidate_services_cache = MagicMock()
+
+        reader = DeviceReader(
+            "CF:87:0F:F1:A0:84",
+            AC180P(),
+            asyncio.Future,
+            connection=connection,
+        )
+
+        with self.assertLogs(reader.logger.name, level="WARNING") as cm:
+            data = await reader.read()
+
+        self.assertIsNone(data)
+        self.assertEqual(client.write_calls, 1)
+        connection.invalidate_services_cache.assert_called_once()
+        joined = "\n".join(cm.output)
+        self.assertIn("BleakCharacteristicNotFoundError", joined)
+        self.assertIn("0000ff02", joined)
