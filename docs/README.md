@@ -1,8 +1,8 @@
 # bluetti-bt-lib Repository Documentation
 
 > **Last Updated:** 2026-12-29  
-> **Repository:** [`mzpwr/bluetti-bt-lib`](https://github.com/mzpwr/bluetti-bt-lib) (`main` @ `66c0754`, forked from [`Patrick762/bluetti-bt-lib`](https://github.com/Patrick762/bluetti-bt-lib))  
-> **Companion HA Integration Fork:** [`mzpwr/hassio-bluetti-bt`](https://github.com/mzpwr/hassio-bluetti-bt) (`main` @ `1d7697a`)
+> **Repository:** [`mzpwr/bluetti-bt-lib`](https://github.com/mzpwr/bluetti-bt-lib) (`main` @ `fb960f8`, forked from [`Patrick762/bluetti-bt-lib`](https://github.com/Patrick762/bluetti-bt-lib))  
+> **Companion HA Integration Fork:** [`mzpwr/hassio-bluetti-bt`](https://github.com/mzpwr/hassio-bluetti-bt) (`main` @ `20fac49`, open PR #7 @ `47bd445`)
 
 This documentation suite provides an architectural, operational, and strategic reference for `mzpwr/bluetti-bt-lib` — including upstream PR reconciliation status, completed fork milestones, confirmed remaining defects, and the prioritized enhancement roadmap.
 
@@ -13,8 +13,8 @@ This documentation suite provides an architectural, operational, and strategic r
 | Document | Purpose |
 |----------|---------|
 | **[ARCHITECTURE.md](ARCHITECTURE.md)** | System architecture, BLE/Modbus/ECDH-AES encryption protocols, `DeviceConnection` & `ble_device_provider`, register coalescing, GATT cache recovery, Modbus CRC reassembly, write-ack confirmation, field & enum type system, supported device matrix (34 models / 35 registry keys), CLI tools, and test infrastructure (163 tests). |
-| **[OPEN_PULL_REQUESTS.md](OPEN_PULL_REQUESTS.md)** | Audit of upstream `Patrick762/bluetti-bt-lib` PRs and `mzpwr/bluetti-bt-lib` PRs (#1–#7), showing what has already been integrated into `mzpwr/bluetti-bt-lib` `main` versus what remains open/pending. |
-| **[ENHANCEMENT_ROADMAP.md](ENHANCEMENT_ROADMAP.md)** | Completed vs. remaining technical debt, bugs, and prioritized enhancement waves (Blocks A–C + future device work), plus hardware register discovery guidelines. |
+| **[OPEN_PULL_REQUESTS.md](OPEN_PULL_REQUESTS.md)** | Audit of upstream `Patrick762/bluetti-bt-lib` PRs and `mzpwr/bluetti-bt-lib` PRs (#1–#9), showing what has already been integrated into `mzpwr/bluetti-bt-lib` `main` versus what remains open/pending. |
+| **[ENHANCEMENT_ROADMAP.md](ENHANCEMENT_ROADMAP.md)** | Unified roadmap for both `mzpwr/bluetti-bt-lib` and `mzpwr/hassio-bluetti-bt` — completed milestones, confirmed defects, upstream & public-fork ecosystem audit, 5-device hardware capability matrix, prioritized Waves 5–7 / Phases 1–3, and hardware register discovery guidelines. |
 
 ---
 
@@ -23,7 +23,7 @@ This documentation suite provides an architectural, operational, and strategic r
 ### What `bluetti-bt-lib` Does
 `bluetti-bt-lib` is an asynchronous Python library built on `bleak` and `bleak-retry-connector` for communicating with Bluetti portable power stations and home backup systems over Bluetooth Low Energy (BLE) using Modbus RTU framing (with optional ECDH + AES-128-CBC encryption). It serves as the core transport and register-parsing layer for [`hassio-bluetti-bt`](https://github.com/mzpwr/hassio-bluetti-bt) and [`nut-server-bluetti`](https://github.com/Patrick762/nut-server-bluetti).
 
-### Key Milestones Completed in `mzpwr/bluetti-bt-lib` (`main` @ `66c0754`)
+### Key Milestones Completed in `mzpwr/bluetti-bt-lib` (`main` @ `fb960f8`)
 
 1. **Waves 1–4 Upstream PR Consolidation (`2c6be97`–`13b6a43`)**
    - Integrated critical BLE & encryption fixes (**#98**, **#99**, **#78**, **#81**, Issue **#114** `finally:` cleanup, `asyncio.Event` handshake wait, mutable default argument fixes, `except Exception:`).
@@ -37,7 +37,7 @@ This documentation suite provides an architectural, operational, and strategic r
 3. **Home Assistant Native Bluetooth Compatibility (PR #5 & `2d4dff4`)**
    - Added `setup.py` fallback version (`"0.1.9"`) so direct GitHub/pip installs from HA `manifest.json` succeed without `LIB_VERSION`.
    - **PR #5**: Added optional `ble_device_provider` and `max_attempts` to `DeviceConnection` (forwarding `ble_device_callback` to `bleak_retry_connector`) so HA integrations use `bluetooth.async_ble_device_from_address()` instead of raw `BleakScanner` scans, plus synchronous `disconnect()` when `keep_alive_seconds <= 0`.
-4. **Block A — BLE Performance & Transport Hardening (PR #7 & Write-Ack PR)**
+4. **Block A — BLE Performance & Transport Hardening (PR #7 & PR #9)**
    - **Register Block Coalescing (`BluettiDevice`, Issue #68)**: Merges contiguous/nearby registers (`MAX_REGISTER_GAP = 8`, `MAX_REGISTER_QUANTITY = 40`) with automatic per-field Modbus exception fallback, cutting `AC180P`/`AC60`/`Handsfree 1`/`EL10` from 27–31 requests down to 10 requests (~3–4 s live polls on HA).
    - **Stale GATT Service Cache Recovery (Issue #111)**: Automatically catches missing-characteristic errors (`0000ff01` not found) and retries once with `use_services_cache=False`.
    - **Modbus Multi-Packet Reassembly & CRC-16 Validation**: Buffers multi-packet BLE notification fragments until `response_size()` (or valid 5-byte `0x83` exception frames) and verifies Modbus CRC-16 before resolving futures.
