@@ -1,7 +1,7 @@
 # Pull Requests Audit & Reconciliation Status
 
 > **Last Updated:** 2026-12-29  
-> **Fork Repository:** [`mzpwr/bluetti-bt-lib`](https://github.com/mzpwr/bluetti-bt-lib) (`main` @ `66c0754`)  
+> **Fork Repository:** [`mzpwr/bluetti-bt-lib`](https://github.com/mzpwr/bluetti-bt-lib) (`main` @ `fb960f8`)  
 > **Upstream Repository:** [`Patrick762/bluetti-bt-lib`](https://github.com/Patrick762/bluetti-bt-lib)
 
 ---
@@ -17,6 +17,8 @@
 | [#5](https://github.com/mzpwr/bluetti-bt-lib/pull/5) | `feat(bluetooth)`: `ble_device_provider`, `max_attempts` & synchronous disconnect | ✅ Merged | Enabled Home Assistant `bluetooth.async_ble_device_from_address()` injection into `DeviceConnection`, configurable `max_attempts`, and sync disconnect when `keep_alive_seconds <= 0`. |
 | [#6](https://github.com/mzpwr/bluetti-bt-lib/pull/6) | `docs`: actualize README, architecture, PR audit, and enhancement roadmap | ✅ Merged | Updated `README.md` validated matrices and tracked/actualized `docs/` to match fork `main`. |
 | [#7](https://github.com/mzpwr/bluetti-bt-lib/pull/7) | `feat(bluetooth)`: register block coalescing, GATT cache recovery & Modbus CRC reassembly | ✅ Merged | Implemented Block A: `BluettiDevice` coalescing (`MAX_REGISTER_GAP=8`, `MAX_REGISTER_QUANTITY=40`) + per-field fallback, Issue #111 `use_services_cache=False` retry, and multi-packet Modbus RTU CRC-16 validation (158 tests; live-verified on `AC180P`, `AC60`, `Handsfree 1`). |
+| [#8](https://github.com/mzpwr/bluetti-bt-lib/pull/8) | `docs`: mark Block A completed and sync roadmap with PR #7 | ✅ Merged | Updated `docs/` after Block A PR #7 and `hassio-bluetti-bt` PR #5. |
+| [#9](https://github.com/mzpwr/bluetti-bt-lib/pull/9) | `feat(bluetooth)`: await Modbus `0x06` write-ack confirmation in `DeviceWriter` (Issue #105) | ✅ Merged | Awaits 8-byte Modbus `0x06` echo / rejects `0x86` exceptions across shared & standalone plain/encrypted writes (`ack_timeout=2.0`), adds `BleakClientMock` write support (163/163 tests), and updates docs. Live-verified on `AC60` (~106 ms) and `Handsfree 1` (~45 ms). |
 
 ---
 
@@ -49,4 +51,8 @@ Upstream `@Patrick762` continues developing **[#94 — Register Importer](https:
 | [#67](https://github.com/Patrick762/bluetti-bt-lib/pull/67) | Structured BLE error hierarchy | ⬜ Deferred | Breaking API change (`return None` → exceptions); coordinate with `hassio-bluetti-bt` if adopted. |
 | [#49](https://github.com/Patrick762/bluetti-bt-lib/pull/49) | Elite 200 V2 (`E200V2`) | ⬜ Not integrated | Upstream PR needs splitting (`+1021/-69`); dual-prefix aliasing pattern already proven with `"H1"`/`Handsfree 1`. |
 | [#15](https://github.com/Patrick762/bluetti-bt-lib/pull/15) | Fault-injection `BluettiTestDevice` harness | ⬜ Reference only | Useful pattern for future protocol/reassembly tests. |
+| [#116](https://github.com/Patrick762/bluetti-bt-lib/pull/116) | Add Elite 200 V2 (`E200V2`) device (split from #49) | ⬜ Candidate (Wave 7) | Clean standalone `E200V2` device PR; tracked for Wave 7 community sync. |
+| [#118](https://github.com/Patrick762/bluetti-bt-lib/pull/118) | Add optional persistent connection to `DeviceReader` | ✅ Superseded | Already covered by unified `DeviceConnection` + `keep_alive_seconds` (Wave 3 / PR #5). |
+| [#119](https://github.com/Patrick762/bluetti-bt-lib/pull/119) | Read grid frequency (`1300`) on `EL100V2` | ⬜ Candidate (Wave 7) | 1-line device addition; tracked for Wave 7. |
+| [#120](https://github.com/Patrick762/bluetti-bt-lib/pull/120) | `EP760` alignment - 2026-12 (supersedes #88) | ⬜ Review (Wave 7) | Compare against our Wave 2 `EP760` register map and sync with `hassio-bluetti-bt` PR #253. |
 | [#94](https://github.com/Patrick762/bluetti-bt-lib/pull/94) | `0.2.0` Register Importer | ⬜ Upstream-tracked | Breaking `0.2.0` rewrite; kept separate from this fork's `0.1.x` production line. |
