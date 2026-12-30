@@ -389,8 +389,29 @@ class DeviceReader:
             self.logger.debug("Got response")
 
             return cast(bytes, res)
-        except Exception:
-            self.logger.warning("Error while reading data")
+        except (BleakCharacteristicNotFoundError, BleakError) as err:
+            self.logger.warning(
+                "BLE GATT error reading %s: %s (%s)",
+                registers,
+                type(err).__name__,
+                err,
+            )
+            if self.connection is not None and hasattr(
+                self.connection, "invalidate_services_cache"
+            ):
+                self.connection.invalidate_services_cache()
+            raise
+        except (TimeoutError, asyncio.TimeoutError):
+            self.logger.warning("Timed out waiting for response to %s", registers)
+        except ValueError as err:
+            self.logger.warning("Invalid response for %s: %s", registers, err)
+        except Exception as err:
+            self.logger.warning(
+                "Error while reading %s: %s (%s)",
+                registers,
+                type(err).__name__,
+                err,
+            )
 
         return bytes()
 

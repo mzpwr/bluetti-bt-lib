@@ -303,3 +303,75 @@ class TestDeviceConnectionGattCacheRecovery(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(ok)
         self.assertEqual(mock_est.call_count, 1)
+
+    async def test_connect_retries_uncached_and_clears_cache_on_missing_write_uuid(self):
+        from bluetti_bt_lib.const import NOTIFY_UUID, WRITE_UUID
+
+        fake_device = MagicMock()
+        fake_device.name = "AC180P"
+
+        stale_client = MagicMock()
+        stale_client.is_connected = True
+        stale_client.services.get_characteristic.side_effect = (
+            lambda u: MagicMock() if u == NOTIFY_UUID else None
+        )
+        stale_client.clear_cache = AsyncMock()
+        stale_client.stop_notify = AsyncMock()
+        stale_client.disconnect = AsyncMock()
+
+        fresh_client = MagicMock()
+        fresh_client.is_connected = True
+        fresh_client.services.get_characteristic.side_effect = (
+            lambda u: MagicMock() if u in (NOTIFY_UUID, WRITE_UUID) else None
+        )
+        fresh_client.start_notify = AsyncMock()
+        fresh_client.stop_notify = AsyncMock()
+        fresh_client.disconnect = AsyncMock()
+
+        conn = DeviceConnection(
+            "CF:87:0F:F1:A0:84",
+            ble_device_provider=MagicMock(return_value=fake_device),
+        )
+
+        with patch(
+            "bluetti_bt_lib.bluetooth.device_connection.establish_connection",
+            new_callable=AsyncMock,
+            side_effect=[stale_client, fresh_client],
+        ) as mock_est:
+            ok = await conn.connect()
+
+        self.assertTrue(ok)
+        self.assertEqual(mock_est.call_count, 2)
+        self.assertTrue(mock_est.call_args_list[0].kwargs["use_services_cache"])
+        self.assertFalse(mock_est.call_args_list[1].kwargs["use_services_cache"])
+        stale_client.clear_cache.assert_awaited_once()
+        stale_client.disconnect.assert_awaited_once()
+        self.assertIs(conn.client, fresh_client)
+
+    async def test_invalidate_services_cache_forces_uncached_next_connect_once(self):
+        fake_device = MagicMock()
+        fake_device.name = "AC180P"
+        client = MagicMock()
+        client.is_connected = True
+        client.start_notify = AsyncMock()
+        client.stop_notify = AsyncMock()
+        client.disconnect = AsyncMock()
+
+        conn = DeviceConnection(
+            "CF:87:0F:F1:A0:84",
+            ble_device_provider=MagicMock(return_value=fake_device),
+        )
+        conn.invalidate_services_cache()
+
+        with patch(
+            "bluetti_bt_lib.bluetooth.device_connection.establish_connection",
+            new_callable=AsyncMock,
+            return_value=client,
+        ) as mock_est:
+            ok1 = await conn.connect()
+            ok2 = await conn.connect()
+
+        self.assertTrue(ok1)
+        self.assertTrue(ok2)
+        self.assertFalse(mock_est.call_args_list[0].kwargs["use_services_cache"])
+        self.assertTrue(mock_est.call_args_list[1].kwargs["use_services_cache"])

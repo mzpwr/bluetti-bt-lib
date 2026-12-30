@@ -82,9 +82,17 @@ class DeviceWriter:
                     return True
             except TimeoutError:
                 self.logger.warning("Timeout writing to device")
+                if self.connection is not None and hasattr(
+                    self.connection, "invalidate_services_cache"
+                ):
+                    self.connection.invalidate_services_cache()
                 return False
             except BleakError as err:
                 self.logger.warning("Bleak error: %s", err)
+                if self.connection is not None and hasattr(
+                    self.connection, "invalidate_services_cache"
+                ):
+                    self.connection.invalidate_services_cache()
                 return False
             except Exception as err:
                 self.logger.warning("Unknown error: %s", err)

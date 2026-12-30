@@ -292,3 +292,51 @@ class TestDeviceWriterAckConfirmation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(val, ChargingMode.SILENT.value)
         client.stop_notify.assert_awaited_once()
         client.disconnect.assert_awaited_once()
+
+    async def test_shared_write_invalidates_services_cache_on_bleak_error(self):
+        from bleak.exc import BleakError
+
+        conn = CallbackMockDeviceConnection(None)
+        client = MockClientForWrite()
+        client.write_gatt_char = AsyncMock(side_effect=BleakError("GATT write failed"))
+        conn._client = client
+        conn.invalidate_services_cache = MagicMock()
+
+        writer = DeviceWriter(
+            bleak_client=None,
+            bluetti_device=AC180P(),
+            config=DeviceWriterConfig(timeout=5, use_encryption=False, ack_timeout=1.0),
+            lock=asyncio.Lock(),
+            connection=conn,
+        )
+
+        ok = await writer.write(FieldName.CTRL_AC.value, True)
+
+        self.assertFalse(ok)
+        conn.invalidate_services_cache.assert_called_once()
+
+    async def test_shared_write_invalidates_services_cache_on_timeout(self):
+        conn = CallbackMockDeviceConnection(None)
+        client = MockClientForWrite()
+
+        async def _hang(*_args, **_kwargs):
+            await asyncio.sleep(5)
+
+        client.write_gatt_char = _hang
+        conn._client = client
+        conn.invalidate_services_cache = MagicMock()
+
+        writer = DeviceWriter(
+            bleak_client=None,
+            bluetti_device=AC180P(),
+            config=DeviceWriterConfig(
+                timeout=0.05, use_encryption=False, ack_timeout=1.0
+            ),
+            lock=asyncio.Lock(),
+            connection=conn,
+        )
+
+        ok = await writer.write(FieldName.CTRL_AC.value, True)
+
+        self.assertFalse(ok)
+        conn.invalidate_services_cache.assert_called_once()
