@@ -1,8 +1,8 @@
 # Unified Technical Debt, Known Bugs & Enhancement Roadmap
 
 > **Last Updated:** 2026-12-30  
-> **Core Library Fork:** [`mzpwr/bluetti-bt-lib`](https://github.com/mzpwr/bluetti-bt-lib) (`main` @ `25102e2` + Wave 6d `EL10` upgrade)  
-> **HA Integration Fork:** [`mzpwr/hassio-bluetti-bt`](https://github.com/mzpwr/hassio-bluetti-bt) (`main` @ `17b4e83`, tag `0.2.9` — Phases 1–2 & Waves 6a–6c Done ✅)  
+> **Core Library Fork:** [`mzpwr/bluetti-bt-lib`](https://github.com/mzpwr/bluetti-bt-lib) (`main` @ `3dfc45b`, PR #16 — Wave 6d `EL10` upgrade Done ✅)  
+> **HA Integration Fork:** [`mzpwr/hassio-bluetti-bt`](https://github.com/mzpwr/hassio-bluetti-bt) (`main` @ `1ca8036`, tag `0.2.10`, PRs #1–#14 — Phases 1–2 & Waves 6a–6d Done ✅)  
 > **Upstream Audited:** `Patrick762/bluetti-bt-lib` (`0e11a80`, 26 open PRs, 60 public forks) · `Patrick762/hassio-bluetti-bt` (`a181c1d`, 9 open PRs, 93 public forks) · `Patrick762/bluetti-registers` (`a0e6ff6`)
 
 This document is the single unified roadmap for both `mzpwr/bluetti-bt-lib` and `mzpwr/hassio-bluetti-bt`. It tracks completed milestones, confirmed defects across both repositories, upstream and public-fork ecosystem intelligence, a 5-device hardware capability matrix, prioritized future waves/phases, and the live hardware register discovery workflow.
@@ -32,8 +32,8 @@ This document is the single unified roadmap for both `mzpwr/bluetti-bt-lib` and 
 | **Wave 6a — `EL10` SOC Max Level Select** | 5-state live diff (`80/85/90/95/100%`) confirmed `BATTERY_SOC_RANGE_END` is register `2083` (`limit << 8`, `EL10SocMaxLevel`), verified encrypted Modbus `0x06` write-ack on `EL10`, removed unused `2022`/`2023` registers, added enum-instance support in `build_write_command()` & `tests/devices/el10_test.py` | PR #13 (`5efaf03`) |
 | **Wave 6b — `EL30V2` Profile Upgrade** | Live-probed `1,310` registers (`EL30V2`): fixed `TIME_REMAINING (104)` (`1 / Decimal(60)`), switched `AC_OUTPUT_VOLTAGE` `1511 → 1431` (proven live during grid outage), added `POWER_GENERATION (154)`, `DC_INPUT_VOLTAGE/CURRENT (1213/1214)`, `AC_INPUT_FREQUENCY/CURRENT (1300/1315)`, `AC_OUTPUT_FREQUENCY (1500)`, `BATTERY_SOH (6006)`, `VER_BMS (6175)`, `WIFI_NAME (12002)`, write-verified `NumberField` `2022`/`2023` & `SelectField(DisplayMode)` `2067` (~30 ms write-ack), added `tests/devices/el30v2_test.py` | PR #14 (`dad19b5`) |
 | **Wave 6c — `AC180P` Profile Upgrade** | Live-probed `674` registers across 16 ranges (`AC180P`, IoT protocol `2004`): added `VER_ARM (1114)` (`2089.04`) & `VER_DSP (1117)` (`2088.03`), upgraded `CTRL_ECO_MIN_POWER_DC (2016)` (`5–10 W`) & `CTRL_ECO_MIN_POWER_AC (2019)` (`15–30 W`) to writable `NumberField` sliders, added `CTRL_DISPLAY_TIMEOUT (2067)` (`DisplayMode`, 4/4 states verified + write-ack), `CTRL_GRID_STABILIZING (2225)` (1:1 diff + write-ack), and new `CTRL_SYSTEM_SWITCH_RECOVERY (2226)` (1:1 diff + `1→0→1` write-ack & 2.5 s settle without app PIN); removed unused `2022`/`2023` TODOs; expanded `tests/devices/ac180p_test.py` | PR #15 (`25102e2`) |
-| **Wave 6d — `EL10` Profile Upgrade** | Live-probed `585` registers on encrypted `EL10`: added `VER_ARM (1114)` & `VER_DSP (1117)` (cached 24 h), upgraded `CTRL_ECO_MIN_POWER_DC (2016, 5–10 W)` & `CTRL_ECO_MIN_POWER_AC (2019, 15–30 W)` to `NumberField` sliders, added `CTRL_DC5521_VOLTAGE (2085, EL10Dc5521Voltage)`, `CTRL_GRID_STABILIZING (2225)`, `CTRL_SYSTEM_SWITCH_RECOVERY (2226)`, and `CTRL_DC_INPUT_SOURCE (2269, EL10DcInputSource)` — all verified via 1:1 app diffs + encrypted Modbus `0x06` write-ack; documented grid protection thresholds `2258..2265` without polling | `feat/wave6d-el10-profile-upgrade` |
-| **Home Assistant Integration Fork** | Synced with upstream `a181c1d`; merged shared BLE semaphore, native `habluetooth` `ble_device_provider`, encrypted controls, 4-section UI grouping, Block A & write-ack bumps, Wave 5 pin (`7f5fb35`), **Phase 1 (`0.2.4`)**, **Phase 2 (`0.2.5`)**, **Wave 6a `EL10` SOC High select (`0.2.6`, `5efaf03`)**, **percentage captions `80%–100%` (`0.2.7`)**, **Wave 6b `EL30V2` pin (`0.2.8`, `dad19b5`)**, and **Wave 6c `AC180P` pin (`0.2.9`, `25102e2`)** | `mzpwr/hassio-bluetti-bt` PRs #1–#13 (`17b4e83`, tag `0.2.9`) |
+| **Wave 6d — `EL10` Profile Upgrade** | Live-probed `585` registers on encrypted `EL10`: added `VER_ARM (1114)` & `VER_DSP (1117)` (cached 24 h), upgraded `CTRL_ECO_MIN_POWER_DC (2016, 5–10 W)` & `CTRL_ECO_MIN_POWER_AC (2019, 15–30 W)` to `NumberField` sliders, added `CTRL_DC5521_VOLTAGE (2085, EL10Dc5521Voltage)`, `CTRL_GRID_STABILIZING (2225)`, `CTRL_SYSTEM_SWITCH_RECOVERY (2226)`, and `CTRL_DC_INPUT_SOURCE (2269, EL10DcInputSource)` — all verified via 1:1 app diffs + encrypted Modbus `0x06` write-ack; documented grid protection thresholds `2258..2265` without polling | PR #16 (`3dfc45b`) |
+| **Home Assistant Integration Fork** | Synced with upstream `a181c1d`; merged shared BLE semaphore, native `habluetooth` `ble_device_provider`, encrypted controls, 4-section UI grouping, Block A & write-ack bumps, Wave 5 pin (`7f5fb35`), **Phase 1 (`0.2.4`)**, **Phase 2 (`0.2.5`)**, **Wave 6a `EL10` SOC High select (`0.2.6`, `5efaf03`)**, **percentage captions `80%–100%` (`0.2.7`)**, **Wave 6b `EL30V2` pin (`0.2.8`, `dad19b5`)**, **Wave 6c `AC180P` pin (`0.2.9`, `25102e2`)**, and **Wave 6d `EL10` pin (`0.2.10`, `3dfc45b`)** | `mzpwr/hassio-bluetti-bt` PRs #1–#14 (`1ca8036`, tag `0.2.10`) |
 
 ---
 
@@ -54,9 +54,10 @@ This document is the single unified roadmap for both `mzpwr/bluetti-bt-lib` and 
 
 | # | Severity | Location | Issue |
 |---|----------|----------|-------|
-| 1 | **Medium** | `custom_components/bluetti_bt/switch.py` & `select.py` | Creates a fresh `DeviceConnection` per write instead of reusing `coordinator._connection`, still sleeps `await asyncio.sleep(5)` before refresh despite PR #9's 45–106 ms write-ack confirmation, and uses deprecated `async_timeout` instead of stdlib `asyncio.timeout`. |
-| 2 | **Medium** | `sensor.py`, `binary_sensor.py`, `switch.py`, `select.py` | **Double `async_write_ha_state()` per poll:** `_set_available()` calls `async_write_ha_state()` right before updating the new value and calling `async_write_ha_state()` a second time. |
-| 3 | **Low** | `translations/en.json`, `types/Field*.py`, `sensor.py` | `en.json#L45` contains German `"AC Output eingeschaltet"`; `b_c` missing from `en.json`; `FieldCategory.py` missing `CTRL_LED_MODE`, `BATTERY_SOC_RANGE_START/END`, `CTRL_WORKING_MODE`, `CTRL_CHARGE_FROM_GRID`, `WIFI_NAME`; `FieldDeviceClass`/`FieldStateClass` missing `PV_S3_*`, `TOTAL_*`, `HOUSE_LOAD_POWER`, `B_*` (PR #253); pack `DeviceInfo` missing `via_device=(DOMAIN, config.address)`. |
+| 1 | **High** | `custom_components/bluetti_bt/types/FieldCategory.py` (import time) | **Library-mismatch startup crash:** Top-level `FieldName.<NEW>` references (e.g., `FieldName.CTRL_DC5521_VOLTAGE`) raise `AttributeError` at import time and abort integration setup for **all** Bluetti devices if the installed `bluetti-bt-lib` lags behind `hassio-bluetti-bt` (observed on Cherkasy HA `0.2.10` when an in-place `custom_components/bluetti_bt.bak` folder shadowed `manifest.json` and skipped upgrading from `25102e2` to `3dfc45b`; can also happen if `pip` cannot fetch a new GitHub archive offline). |
+| 2 | **Low** | `translations/en.json`, `types/Field*.py`, `sensor.py` | `en.json#L45` contains German `"AC Output eingeschaltet"`; `b_c` missing from `en.json`; `FieldCategory.py` missing `CTRL_LED_MODE`, `BATTERY_SOC_RANGE_START/END`, `CTRL_WORKING_MODE`, `CTRL_CHARGE_FROM_GRID`, `WIFI_NAME`; `FieldDeviceClass`/`FieldStateClass` missing `PV_S3_*`, `TOTAL_*`, `HOUSE_LOAD_POWER`, `B_*` (PR #253); pack `DeviceInfo` missing `via_device=(DOMAIN, config.address)`. |
+
+*(Note: Previously listed Phase 2 write/state defects — per-write `DeviceConnection`, hardcoded `sleep(5)`, deprecated `async_timeout`, and double `async_write_ha_state()` — were resolved in `hassio-bluetti-bt` PR #9 / tag `0.2.5`.)*
 
 ---
 
@@ -120,22 +121,23 @@ Completed on branch `feat/wave5-caching-crypto-recognizer` (185/185 unit tests +
 
 ### Wave 6 — Owned Device Probes & Feature Parity *(In Progress)*
 **Confirmed user feature-support priority order:**
-1. **`AC180P`** *(highest priority — next!)*
-2. **`Elite 10`** *(2 locations: Cherkasy + Kyiv)*
-3. **`AC60 + B80P`** *(expansion battery pack discovery)*
-4. **`Elite 30 V2`** *(Wave 6b baseline done; further app controls deferred)*
-5. **`EB3A`** *(lowest priority)*
+1. **`AC180P`** *(Wave 6c Done ✅)*
+2. **`Elite 10`** *(2 locations: Cherkasy + Kyiv — Waves 6a & 6d Done ✅)*
+3. **`AC60 + B80P`** *(next — expansion battery pack discovery)*
+4. **`Handsfree 1`** *(`TIME_REMAINING` unit audit, `2067` Display Timeout, ECO min-power `NumberField`, SOC range & `VER_ARM`/`VER_DSP` probes)*
+5. **`Elite 30 V2`** *(Wave 6b baseline done; further app controls deferred)*
+6. **`EB3A`** *(lowest priority)*
 
 - **Wave 6a — `EL10` SOC Max Level *(Done ✅, PR #13 `5efaf03` + HA `0.2.6`/`0.2.7`)*:** `EL10SocMaxLevel` `SelectField` on `2083` (`80%`–`100%` display captions), removed unused `2022`/`2023`, deployed to Cherkasy & Kyiv HA.
 - **Wave 6b — `EL30V2` Profile Upgrade *(Done ✅, PR #14 `dad19b5` + HA `0.2.8`)*:** 29 hardware-verified fields (`TIME_REMAINING` fix, `1431` AC output voltage, `2022`/`2023` SOC sliders, `2067` display timeout, PV/AC telemetry, `BATTERY_SOH`, `VER_BMS`, `WIFI_NAME`), deployed to Cherkasy & Kyiv HA.
 - **Wave 6c — `AC180P` Profile Upgrade *(Done ✅, PR #15 `25102e2` + HA `0.2.9`)*:** 30 hardware-verified device fields (`VER_ARM`/`VER_DSP`, writable ECO min-power `NumberField` sliders `5–10 W` / `15–30 W`, `CTRL_DISPLAY_TIMEOUT (2067)`, `CTRL_GRID_STABILIZING (2225)`, new `CTRL_SYSTEM_SWITCH_RECOVERY (2226)`, removed unused `2022`/`2023` TODOs), deployed to Cherkasy HA.
-- **Wave 6d — `EL10` Profile Upgrade *(Done ✅, `feat/wave6d-el10-profile-upgrade`)*:** Added `VER_ARM`/`VER_DSP`, upgraded ECO min-power controls to `NumberField` sliders, added `CTRL_DC5521_VOLTAGE (2085)`, `CTRL_GRID_STABILIZING (2225)`, `CTRL_SYSTEM_SWITCH_RECOVERY (2226)`, and `CTRL_DC_INPUT_SOURCE (2269)`; documented `2258..2265` without polling.
-- **Wave 6e (Next by Priority):** `AC60 + B80P` pack diff (`6000–7500`) & `AC60` `2067` check → remaining `EL30V2` app controls → `EB3A`.
+- **Wave 6d — `EL10` Profile Upgrade *(Done ✅, PR #16 `3dfc45b` + HA `0.2.10`)*:** Added `VER_ARM`/`VER_DSP`, upgraded ECO min-power controls to `NumberField` sliders, added `CTRL_DC5521_VOLTAGE (2085)`, `CTRL_GRID_STABILIZING (2225)`, `CTRL_SYSTEM_SWITCH_RECOVERY (2226)`, and `CTRL_DC_INPUT_SOURCE (2269)`; documented `2258..2265` without polling; deployed & round-trip verified on Cherkasy HA.
+- **Wave 6e (Next by Priority):** `AC60 + B80P` pack diff (`6000–7500`) & `AC60` `2067` check → **`Handsfree 1` parity upgrade** → remaining `EL30V2` app controls → `EB3A`.
 
 ### Wave 7 — Community Sync, Bugfixes, CLI & Packaging Polish *(Medium–Low Priority)*
 1. **Confirmed Bugfixes:** `AC300` register `43 → 41` collision; `bluetti-parse` off-by-1 & null/pack guards; `bluetti-readall` hexdump truncation (`range(0, 40, 2)`); `bluetti-scan` clean exit; optional `TIME_REMAINING` 2-decimal quantization.
 2. **Selective Upstream PRs:** `E200V2` (PR #116), `EL100V2` `AC_INPUT_FREQUENCY` (PR #119), `AC2P` `CTRL_CHARGING_MODE` (Issue #121), `Handsfree 2` (PR #263 companion), `EP600` signed `IntField` (Issue #74), and `EP760` PR #120 diff review.
-3. **Modern Packaging & CI:** Migrate `setup.py` → PEP 621 `pyproject.toml`; trigger `.github/workflows/test.yml` on `pull_request` + `push` and add `ruff` lint check.
+3. **Modern Packaging, Versioning & CI:** Migrate `setup.py` → PEP 621 `pyproject.toml`; bump `bluetti-bt-lib`'s PEP 440 package version on each wave alongside the GitHub commit pin in `hassio-bluetti-bt/manifest.json` so `pip` / HA always sees a distinct package version instead of relying solely on archive URL hash changes; trigger `.github/workflows/test.yml` on `pull_request` + `push` and add `ruff` lint check.
 
 ---
 
@@ -161,6 +163,10 @@ Completed in `mzpwr/hassio-bluetti-bt` PR #9 (`9a888c3`, tag `0.2.5`, pinned to 
    - Fix `en.json` German typo (`"AC Output eingeschaltet"` → `"AC Output on"`), add missing `b_c` and `number`/`button` translations across `en.json`/`de.json`/`pt-BR.json`, and complete `FieldCategory.py`, `FieldDeviceClass.py`, and `FieldStateClass.py`.
 3. **HA Diagnostics (`diagnostics.py`) & CI Quality Gates**
    - Add redacted `diagnostics.py` (poll timings, error counts, BLE RSSI/adapter source, coalesced block counts) and GitHub Actions `hassfest_validation.yml` + `HACS.yml` + `pull_request` test triggers.
+4. **Startup Resilience Against Library Mismatch & Deployment Hygiene**
+   - Resolve optional/new `FieldName` entries dynamically in `types/FieldCategory.py` via `getattr(FieldName, name, None)` (skipping `None`) so a lagged `bluetti-bt-lib` never raises an import-time `AttributeError` that takes down all Bluetti devices.
+   - Log a clear startup compatibility warning if the installed `bluetti-bt-lib` is older than expected.
+   - **Deployment hygiene policy:** Never keep `.bak` or rollback folders inside `/homeassistant/custom_components/` (Home Assistant scans every subdirectory containing a `manifest.json`, so a `.bak` folder can shadow the active manifest and skip library upgrades); always move replaced folders to `/tmp/` and verify `custom_components/` contains no stale backup or `._*` AppleDouble entries before running `ha core check && ha core restart`.
 
 ---
 
@@ -177,9 +183,9 @@ BT 4.0 dongles (`CSR8510 A10`) have tight controller link/buffer limits when jug
 1. **Sprint 1 — Reliability & Performance *(Done ✅)*:**
    - `bluetti-bt-lib` Wave 5 (`7f5fb35`) + GATT `WRITE_UUID` / fast-abort / cache-invalidation fix.
    - `hassio-bluetti-bt` Phase 1 (`4574543`, `v0.2.4`).
-2. **Sprint 2 — Wave 6a `EL10` & Wave 6b `EL30V2` *(In Progress)*:** `hassio-bluetti-bt` Phase 2 (`9a888c3`, `0.2.5`) is done ✅. Now delivering Wave 6a (`EL10` `EL10SocMaxLevel` `SelectField` on `2083` + cleanup + follow-up `EL10` discoveries), followed by Wave 6b (`EL30V2` live probe & upgrade).
-3. **Sprint 3 — `AC60 + B80P` Pack Discovery & 5-Device Parity:** Live-probe `AC60` with `B80P` connected vs detached for IoT V2 pack support (`pack_slots.py` + `via_device`), then complete the cross-model parity sweep across `AC180P`, `AC60`/`AC60P`, `EL10`, and `Handsfree 1`.
-4. **Sprint 4 — Polish & Community Sync:** `diagnostics.py`, `hassfest`/`HACS` CI, `pyproject.toml`, `AC300`/CLI bugfixes, and selective upstream PRs (`#116`, `#119`, `#121`, `#253`, `#263`).
+2. **Sprint 2 — Platform Modernization & Waves 6a–6d *(Done ✅)*:** `hassio-bluetti-bt` Phase 2 (`9a888c3`, `0.2.5`), Wave 6a (`EL10` `EL10SocMaxLevel` on `2083`, `0.2.6`/`0.2.7`), Wave 6b (`EL30V2`, `0.2.8`), Wave 6c (`AC180P`, `0.2.9`), and Wave 6d (`EL10`, `0.2.10`) are complete and verified.
+3. **Sprint 3 — `AC60 + B80P`, `Handsfree 1` & Remaining Device Parity *(Next)*:** Live-probe `AC60` with `B80P` connected vs detached for IoT V2 pack support (`pack_slots.py` + `via_device`) plus `AC60` `2067` Display Timeout, then **`Handsfree 1`** parity upgrade (`TIME_REMAINING` unit audit, `2067`, ECO min-power `NumberField`, SOC range, `VER_ARM`/`VER_DSP`), followed by remaining `EL30V2` app controls and `EB3A`.
+4. **Sprint 4 — Resilience, Polish & Community Sync:** Startup library-mismatch guards (`FieldCategory.py` dynamic `getattr` + compatibility warning), `bluetti-bt-lib` per-wave package version bumps, `diagnostics.py`, `hassfest`/`HACS` CI, `pyproject.toml`, `AC300`/CLI bugfixes, and selective upstream PRs (`#116`, `#119`, `#121`, `#253`, `#263`).
 
 ---
 
