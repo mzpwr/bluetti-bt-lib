@@ -201,7 +201,9 @@ class BluettiDevice:
 
         # Convert value to an integer if its not already
         if isinstance(field, SelectField):
-            if not isinstance(value, int):
+            if isinstance(value, field.e):
+                value = value.value
+            elif not isinstance(value, int):
                 value = field.e[value].value
         elif isinstance(field, SwitchField):
             value = 1 if value else 0
