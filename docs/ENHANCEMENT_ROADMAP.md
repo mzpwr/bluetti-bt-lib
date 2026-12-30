@@ -124,14 +124,15 @@ Completed on branch `feat/wave5-caching-crypto-recognizer` (185/185 unit tests +
 1. **`AC180P`** *(Wave 6c Done ✅)*
 2. **`Elite 10`** *(2 locations: Cherkasy + Kyiv — Waves 6a & 6d Done ✅)*
 3. **`AC60 + B80P`** *(next — expansion battery pack discovery)*
-4. **`Elite 30 V2`** *(Wave 6b baseline done; further app controls deferred)*
-5. **`EB3A`** *(lowest priority)*
+4. **`Handsfree 1`** *(`TIME_REMAINING` unit audit, `2067` Display Timeout, ECO min-power `NumberField`, SOC range & `VER_ARM`/`VER_DSP` probes)*
+5. **`Elite 30 V2`** *(Wave 6b baseline done; further app controls deferred)*
+6. **`EB3A`** *(lowest priority)*
 
 - **Wave 6a — `EL10` SOC Max Level *(Done ✅, PR #13 `5efaf03` + HA `0.2.6`/`0.2.7`)*:** `EL10SocMaxLevel` `SelectField` on `2083` (`80%`–`100%` display captions), removed unused `2022`/`2023`, deployed to Cherkasy & Kyiv HA.
 - **Wave 6b — `EL30V2` Profile Upgrade *(Done ✅, PR #14 `dad19b5` + HA `0.2.8`)*:** 29 hardware-verified fields (`TIME_REMAINING` fix, `1431` AC output voltage, `2022`/`2023` SOC sliders, `2067` display timeout, PV/AC telemetry, `BATTERY_SOH`, `VER_BMS`, `WIFI_NAME`), deployed to Cherkasy & Kyiv HA.
 - **Wave 6c — `AC180P` Profile Upgrade *(Done ✅, PR #15 `25102e2` + HA `0.2.9`)*:** 30 hardware-verified device fields (`VER_ARM`/`VER_DSP`, writable ECO min-power `NumberField` sliders `5–10 W` / `15–30 W`, `CTRL_DISPLAY_TIMEOUT (2067)`, `CTRL_GRID_STABILIZING (2225)`, new `CTRL_SYSTEM_SWITCH_RECOVERY (2226)`, removed unused `2022`/`2023` TODOs), deployed to Cherkasy HA.
 - **Wave 6d — `EL10` Profile Upgrade *(Done ✅, PR #16 `3dfc45b` + HA `0.2.10`)*:** Added `VER_ARM`/`VER_DSP`, upgraded ECO min-power controls to `NumberField` sliders, added `CTRL_DC5521_VOLTAGE (2085)`, `CTRL_GRID_STABILIZING (2225)`, `CTRL_SYSTEM_SWITCH_RECOVERY (2226)`, and `CTRL_DC_INPUT_SOURCE (2269)`; documented `2258..2265` without polling; deployed & round-trip verified on Cherkasy HA.
-- **Wave 6e (Next by Priority):** `AC60 + B80P` pack diff (`6000–7500`) & `AC60` `2067` check → remaining `EL30V2` app controls → `EB3A`.
+- **Wave 6e (Next by Priority):** `AC60 + B80P` pack diff (`6000–7500`) & `AC60` `2067` check → **`Handsfree 1` parity upgrade** → remaining `EL30V2` app controls → `EB3A`.
 
 ### Wave 7 — Community Sync, Bugfixes, CLI & Packaging Polish *(Medium–Low Priority)*
 1. **Confirmed Bugfixes:** `AC300` register `43 → 41` collision; `bluetti-parse` off-by-1 & null/pack guards; `bluetti-readall` hexdump truncation (`range(0, 40, 2)`); `bluetti-scan` clean exit; optional `TIME_REMAINING` 2-decimal quantization.
@@ -183,7 +184,7 @@ BT 4.0 dongles (`CSR8510 A10`) have tight controller link/buffer limits when jug
    - `bluetti-bt-lib` Wave 5 (`7f5fb35`) + GATT `WRITE_UUID` / fast-abort / cache-invalidation fix.
    - `hassio-bluetti-bt` Phase 1 (`4574543`, `v0.2.4`).
 2. **Sprint 2 — Platform Modernization & Waves 6a–6d *(Done ✅)*:** `hassio-bluetti-bt` Phase 2 (`9a888c3`, `0.2.5`), Wave 6a (`EL10` `EL10SocMaxLevel` on `2083`, `0.2.6`/`0.2.7`), Wave 6b (`EL30V2`, `0.2.8`), Wave 6c (`AC180P`, `0.2.9`), and Wave 6d (`EL10`, `0.2.10`) are complete and verified.
-3. **Sprint 3 — `AC60 + B80P` Pack Discovery & 5-Device Parity *(Next)*:** Live-probe `AC60` with `B80P` connected vs detached for IoT V2 pack support (`pack_slots.py` + `via_device`) plus `AC60` `2067` Display Timeout, then finish any remaining cross-model parity items across `EL30V2` and `EB3A`.
+3. **Sprint 3 — `AC60 + B80P`, `Handsfree 1` & Remaining Device Parity *(Next)*:** Live-probe `AC60` with `B80P` connected vs detached for IoT V2 pack support (`pack_slots.py` + `via_device`) plus `AC60` `2067` Display Timeout, then **`Handsfree 1`** parity upgrade (`TIME_REMAINING` unit audit, `2067`, ECO min-power `NumberField`, SOC range, `VER_ARM`/`VER_DSP`), followed by remaining `EL30V2` app controls and `EB3A`.
 4. **Sprint 4 — Resilience, Polish & Community Sync:** Startup library-mismatch guards (`FieldCategory.py` dynamic `getattr` + compatibility warning), `bluetti-bt-lib` per-wave package version bumps, `diagnostics.py`, `hassfest`/`HACS` CI, `pyproject.toml`, `AC300`/CLI bugfixes, and selective upstream PRs (`#116`, `#119`, `#121`, `#253`, `#263`).
 
 ---
