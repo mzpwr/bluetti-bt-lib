@@ -1,6 +1,7 @@
+from decimal import Decimal
 from enum import Enum
 import unittest
-from bluetti_bt_lib.base_devices import BluettiDevice
+from bluetti_bt_lib.base_devices import BaseDeviceV2, BluettiDevice
 from bluetti_bt_lib.fields import (
     BoolField,
     BoolFieldNonZero,
@@ -319,3 +320,32 @@ class TestBluettiDevice(unittest.TestCase):
         # Dynamic drops static fields: shrinks 102..119 -> 102..104 and removes 6175
         self.assertEqual(dyn, [(102, 3), (142, 1)])
         self.assertEqual(static, [(110, 10), (6175, 2)])
+
+    def test_parse_isolates_main_and_pack_fields(self):
+        device = BluettiDevice(
+            fields=[VersionField(FieldName.VER_BMS, 6175)],
+            pack_fields=[VersionField(FieldName.VER_BMS, 6175)],
+            max_packs=2,
+        )
+        raw = (37471).to_bytes(2, "big") + (1).to_bytes(2, "big")
+        main_parsed = device.parse(6175, raw)
+        pack_parsed = device.parse(6175, raw, pack_num=2)
+
+        self.assertEqual(main_parsed, {FieldName.VER_BMS.value: Decimal("1030.07")})
+        self.assertEqual(
+            pack_parsed, {f"pack_2_{FieldName.VER_BMS.value}": Decimal("1030.07")}
+        )
+
+    def test_base_device_v2_pack_selector_and_presence(self):
+        device = BaseDeviceV2()
+        self.assertEqual(device.pack_settle_seconds, 0.25)
+        self.assertEqual(device.get_pack_selector(1).address, 7000)
+        self.assertEqual(device.get_pack_selector(1).value, 0)
+        self.assertEqual(device.get_pack_selector(2).value, 1)
+        self.assertEqual(device.get_pack_selector(3).value, 2)
+        self.assertFalse(device.is_pack_present({}, 3))
+        self.assertFalse(device.is_pack_present({f"pack_3_{FieldName.PACK_TYPE.value}": ""}, 3))
+        self.assertTrue(device.is_pack_present({f"pack_2_{FieldName.PACK_TYPE.value}": "B80P"}, 2))
+        self.assertTrue(
+            device.is_pack_present({f"pack_2_{FieldName.PACK_VOLTAGE.value}": Decimal("23.59")}, 2)
+        )

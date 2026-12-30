@@ -12,6 +12,7 @@ from .device_connection import DeviceConnection
 from .encryption import BluettiEncryption, Message, MessageType, AES_BLOCK_SIZE
 from ..base_devices import BluettiDevice
 from ..const import NOTIFY_UUID, WRITE_UUID
+from ..fields import FieldName
 from ..registers import ReadableRegisters, DeviceRegister
 from ..utils.privacy import mac_loggable
 
@@ -141,19 +142,47 @@ class DeviceReader:
                             register, parsed_data, raw=raw
                         )
 
-                    for pack in range(1, self.bluetti_device.max_packs + 1):
-                        pack_selector = self.bluetti_device.get_pack_selector(pack)
-                        body = pack_selector.parse_response(
-                            await self._async_send_command(pack_selector)
-                        )
-
-                        # We need to wait for the powerstation to populate all registers
-                        await asyncio.sleep(3)
-
-                        for register in pack_registers:
-                            await self._read_register_into(
-                                register, parsed_data, raw=raw, pack_num=pack
+                    if self.bluetti_device.max_packs > 0 and pack_registers:
+                        for pack in range(1, self.bluetti_device.max_packs + 1):
+                            pack_selector = self.bluetti_device.get_pack_selector(pack)
+                            pack_selector.parse_response(
+                                await self._async_send_command(pack_selector)
                             )
+
+                            # Give the powerstation time to populate pack registers
+                            if self.bluetti_device.pack_settle_seconds > 0:
+                                await asyncio.sleep(
+                                    self.bluetti_device.pack_settle_seconds
+                                )
+
+                            pack_data: dict = {}
+                            for register in pack_registers:
+                                await self._read_register_into(
+                                    register, pack_data, raw=raw, pack_num=pack
+                                )
+
+                            if raw or self.bluetti_device.is_pack_present(
+                                pack_data, pack
+                            ):
+                                parsed_data.update(pack_data)
+
+                        if (
+                            not raw
+                            and self.bluetti_device.max_packs > 1
+                            and self.bluetti_device.get_iot_version() == 2
+                        ):
+                            # Restore selector to pack 1 (internal pack) after scanning slots
+                            await self._async_send_command(
+                                self.bluetti_device.get_pack_selector(1)
+                            )
+                            pack1_bms = parsed_data.get(
+                                f"pack_1_{FieldName.VER_BMS.value}"
+                            )
+                            if pack1_bms is not None and any(
+                                f.name == FieldName.VER_BMS.value
+                                for f in self.bluetti_device.fields
+                            ):
+                                parsed_data[FieldName.VER_BMS.value] = pack1_bms
 
             except TimeoutError:
                 self.logger.warning("Timeout")
