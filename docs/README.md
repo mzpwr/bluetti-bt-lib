@@ -1,8 +1,8 @@
 # bluetti-bt-lib Repository Documentation
 
 > **Last Updated:** 2026-12-30  
-> **Repository:** [`mzpwr/bluetti-bt-lib`](https://github.com/mzpwr/bluetti-bt-lib) (`Wave 5 + GATT cache fix` / 190 unit tests, forked from [`Patrick762/bluetti-bt-lib`](https://github.com/Patrick762/bluetti-bt-lib))  
-> **Companion HA Integration Fork:** [`mzpwr/hassio-bluetti-bt`](https://github.com/mzpwr/hassio-bluetti-bt) (`main` @ `4574543`, `v0.2.4` — Phase 1 Done ✅)
+> **Repository:** [`mzpwr/bluetti-bt-lib`](https://github.com/mzpwr/bluetti-bt-lib) (`0.1.9` + Wave 6a `EL10` SOC Max Level, forked from [`Patrick762/bluetti-bt-lib`](https://github.com/Patrick762/bluetti-bt-lib))  
+> **Companion HA Integration Fork:** [`mzpwr/hassio-bluetti-bt`](https://github.com/mzpwr/hassio-bluetti-bt) (`main` @ `9a888c3`, `0.2.5` — Phases 1 & 2 Done ✅)
 
 This documentation suite provides an architectural, operational, and strategic reference for `mzpwr/bluetti-bt-lib` — including upstream PR reconciliation status, completed fork milestones, confirmed remaining defects, and the prioritized enhancement roadmap.
 
@@ -48,9 +48,12 @@ This documentation suite provides an architectural, operational, and strategic r
    - **Strict Modbus Response Validation**: Validates slave address, function code, `ReadableRegisters` byte count (`2 * quantity`), and `WriteableRegister` echoed address/value; cleanly discards stale/mismatched frames before resolving futures.
    - **Crypto & Log Hygiene Hardening**: Removes plaintext AES key/IV hex logging from `encryption.py`, returns `bool` from `Message.verify_checksum()` (dropping corrupt handshake frames), safely handles empty/unknown `MessageType`, and supports variable-length/DER ECDSA signatures (`raw_ecdsa_to_der()`).
    - **`OneWaySwitchField`**: Adds momentary write-only action field (`get_one_way_switch_fields()`) for Home Assistant `ButtonEntity` support.
-6. **GATT `WRITE_UUID` Verification, Fast-Abort & Cache Invalidation Fix (`fix/gatt-write-error-and-cache-recovery`)**
+6. **GATT `WRITE_UUID` Verification, Fast-Abort & Cache Invalidation Fix (PR #12, `d774bd0`, tag `0.1.9`)**
    - Verifies both `NOTIFY_UUID` and `WRITE_UUID` exist on connect (calling `client.clear_cache()` + retrying with `use_services_cache=False` when missing).
    - `DeviceReader._async_send_command()` logs concrete exception types/messages and re-raises `BleakError`/`BleakCharacteristicNotFoundError` to abort immediately instead of looping through fallback individual reads on a broken GATT session.
    - `DeviceReader` and `DeviceWriter` call `connection.invalidate_services_cache()` on GATT errors / write timeouts so the next reconnect bypasses stale cached services.
-7. **Upstream `0.2.0` Context (PR #94)**
+7. **Wave 6a — `EL10` Upper SOC Charging Limit Preset Select (`feat/wave6a-el10-soc-max-select`)**
+   - 5-state live Bluetti app diff (`80/85/90/95/100%`) confirmed `BATTERY_SOC_RANGE_END` lives at register `2083` (`limit << 8`, `EL10SocMaxLevel`: `PCT80`..`PCT100`) and verified encrypted Modbus `0x06` write-ack on `EL10`.
+   - Removed unused `2022`/`2023` fields from `EL10`, added enum-instance support for `SelectField` in `BluettiDevice.build_write_command()`, and added `tests/devices/el10_test.py`.
+8. **Upstream `0.2.0` Context (PR #94)**
    - Upstream `@Patrick762` continues iterating on `0.2.0` (`importer.py` + `bluetti-registers`). This fork maintains a stable, backward-compatible `0.1.x` line for production Home Assistant use while keeping `mzpwr_scan_and_cli_improvements` open for upstream PR #53.

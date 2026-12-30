@@ -7,11 +7,18 @@ Attributes (addresses in parentheses):
   Controls: CTRL_LED_MODE(2007), CTRL_AC(2011), CTRL_DC(2012), CTRL_ECO_DC/AC(2014,2017),
             CTRL_ECO_TIME_MODE_DC/AC(2015,2018), CTRL_ECO_MIN_POWER_DC(2016), CTRL_ECO_MIN_POWER_AC(2019),
             CTRL_CHARGING_MODE(2020), CTRL_POWER_LIFTING(2021),
-            BATTERY_SOC_RANGE_START/END(2022,2023), CTRL_DISPLAY_TIMEOUT(2067).
+            CTRL_DISPLAY_TIMEOUT(2067), BATTERY_SOC_RANGE_END(2083).
   BMS: VER_BMS(6175).
 
-Register block ranges: 101–161 (status), 1101–1161 (device/SN), 1201–1281 (DC/AC input),
-1301–1441 (AC in/out), 2001–2081 (controls), 6001–6201 (BMS), 6301–7001 & 11011 (extended).
+Register block ranges: 100–179 (status), 1100–1159 (device/SN), 1200–1339 (DC/AC input),
+1400–1439 & 1500–1539 (AC out), 2000–2094 & 2200–2289 (controls), 6000–6039, 6100–6199 &
+6300–6499 (BMS/cells), 11000–11019 (extended).
+
+Upper SOC charging limit (BATTERY_SOC_RANGE_END at 2083): EL10SocMaxLevel encodes the limit
+in the high byte (limit << 8, low byte 0) with 5 app presets: PCT80=0x5000 (20480),
+PCT85=0x5500 (21760), PCT90=0x5A00 (23040), PCT95=0x5F00 (24320), PCT100=0x6400 (25600).
+Read/write confirmed via 5-state Bluetti app diff + encrypted Modbus 0x06 write-ack.
+Registers 2022/2023 read 0 across all 5 states and are unused on EL10 (no min SOC limit).
 
 LED torch (CTRL_LED_MODE at 2007): EL10LedMode OFF=0, COLD=1, WARM=2, SOS=3. Read/write;
 write confirmed. Other LED-related addresses from readall diff: 103 (block 101) = on/off only
@@ -23,7 +30,13 @@ Per manual: ECO time 1h–4h (EcoMode); ECO min power DC 5–10W, AC 15–30W.
 from decimal import Decimal
 
 from ..base_devices import BaseDeviceV2
-from ..enums import ChargingMode, DisplayMode, EcoMode, EL10LedMode
+from ..enums import (
+    ChargingMode,
+    DisplayMode,
+    EcoMode,
+    EL10LedMode,
+    EL10SocMaxLevel,
+)
 from ..fields import (
     FieldName,
     UIntField,
@@ -76,9 +89,8 @@ class EL10(BaseDeviceV2):
                 ),  # 15W–30W
                 SelectField(FieldName.CTRL_CHARGING_MODE, 2020, ChargingMode),
                 SwitchField(FieldName.CTRL_POWER_LIFTING, 2021),
-                UIntField(FieldName.BATTERY_SOC_RANGE_START, 2022),
-                UIntField(FieldName.BATTERY_SOC_RANGE_END, 2023),
                 SelectField(FieldName.CTRL_DISPLAY_TIMEOUT, 2067, DisplayMode),
+                SelectField(FieldName.BATTERY_SOC_RANGE_END, 2083, EL10SocMaxLevel),
                 VersionField(FieldName.VER_BMS, 6175),
             ],
         )
