@@ -37,6 +37,8 @@ class FieldName(Enum):
     CTRL_CHARGE_FROM_GRID = "ctrl_charge_from_grid"
     CTRL_CHARGING_MODE = "ctrl_charging_mode"
     CTRL_DC = "ctrl_dc"
+    CTRL_DC5521_VOLTAGE = "ctrl_dc5521_voltage"
+    CTRL_DC_INPUT_SOURCE = "ctrl_dc_input_source"
     CTRL_DISPLAY_TIMEOUT = "ctrl_display_timeout"
     CTRL_ECO = "ctrl_eco"
     CTRL_ECO_AC = "ctrl_eco_ac"

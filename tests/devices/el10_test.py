@@ -8,6 +8,8 @@ from bluetti_bt_lib.enums import (
     ChargingMode,
     DisplayMode,
     EcoMode,
+    EL10Dc5521Voltage,
+    EL10DcInputSource,
     EL10LedMode,
     EL10SocMaxLevel,
 )
@@ -17,19 +19,24 @@ from bluetti_bt_lib.utils.bleak_client_mock import ClientMockNoEncryption
 
 class TestEL10(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        # Validated register snapshot from real EL102538211055881 at 100% SOC limit
+        # Synthetic placeholder serial number with validated EL10 register values
         self.ble_mock = ClientMockNoEncryption()
 
         self.ble_mock.add_r_int(102, 90)
         self.ble_mock.add_r_int(104, 27)
         self.ble_mock.add_r_sstr(110, "EL10", 6)
-        self.ble_mock.add_r_sn(116, 2538211055881)
+        self.ble_mock.add_r_sn(116, 1000000000001)
 
         self.ble_mock.add_r_int(140, 0)
         self.ble_mock.add_r_int(142, 0)
         self.ble_mock.add_r_int(144, 0)
         self.ble_mock.add_r_int(146, 46)
         self.ble_mock.add_r_int(154, 0)
+
+        self.ble_mock.add_r_int(1114, 11110)
+        self.ble_mock.add_r_int(1115, 1528)
+        self.ble_mock.add_r_int(1117, 46645)
+        self.ble_mock.add_r_int(1118, 1527)
 
         self.ble_mock.add_r_int(1213, 0)
         self.ble_mock.add_r_int(1214, 0)
@@ -52,6 +59,10 @@ class TestEL10(unittest.IsolatedAsyncioTestCase):
         self.ble_mock.add_r_int(2021, 0)
         self.ble_mock.add_r_int(2067, 4)
         self.ble_mock.add_r_int(2083, 25600)
+        self.ble_mock.add_r_int(2085, 1)
+        self.ble_mock.add_r_int(2225, 1)
+        self.ble_mock.add_r_int(2226, 1)
+        self.ble_mock.add_r_int(2269, 1)
 
         self.ble_mock.add_r_int(6175, 11110)
         self.ble_mock.add_r_int(6176, 1528)
@@ -74,6 +85,9 @@ class TestEL10(unittest.IsolatedAsyncioTestCase):
             float(data.get(FieldName.TIME_REMAINING.value)), 27 / 60, places=4
         )
         self.assertEqual(data.get(FieldName.AC_INPUT_POWER.value), 46)
+        self.assertEqual(data.get(FieldName.VER_ARM.value), Decimal("1001501.18"))
+        self.assertEqual(data.get(FieldName.VER_DSP.value), Decimal("1001201.17"))
+        self.assertEqual(data.get(FieldName.VER_BMS.value), Decimal("1001501.18"))
         self.assertEqual(data.get(FieldName.AC_INPUT_FREQUENCY.value), Decimal("49.9"))
         self.assertEqual(data.get(FieldName.AC_INPUT_VOLTAGE.value), Decimal("232.8"))
         self.assertEqual(data.get(FieldName.AC_INPUT_CURRENT.value), Decimal("0.2"))
@@ -98,24 +112,81 @@ class TestEL10(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             data.get(FieldName.BATTERY_SOC_RANGE_END.value), EL10SocMaxLevel.PCT100
         )
+        self.assertEqual(
+            data.get(FieldName.CTRL_DC5521_VOLTAGE.value), EL10Dc5521Voltage.V13_5
+        )
+        self.assertEqual(data.get(FieldName.CTRL_GRID_STABILIZING.value), True)
+        self.assertEqual(data.get(FieldName.CTRL_SYSTEM_SWITCH_RECOVERY.value), True)
+        self.assertEqual(
+            data.get(FieldName.CTRL_DC_INPUT_SOURCE.value), EL10DcInputSource.OTHER
+        )
         self.assertNotIn(FieldName.BATTERY_SOC_RANGE_START.value, data)
 
     def test_el10_field_layout_and_unused_registers_removed(self):
         device = EL10()
         addresses = {f.address for f in device.fields}
-        self.assertNotIn(2022, addresses)
-        self.assertNotIn(2023, addresses)
-        self.assertIn(2083, addresses)
+        for excluded in (2022, 2023, 6006, 6007, 12002, *range(2258, 2266)):
+            self.assertNotIn(excluded, addresses)
+        for required in (1114, 1117, 2083, 2085, 2225, 2226, 2269):
+            self.assertIn(required, addresses)
 
         field_names = {f.name for f in device.fields}
         self.assertNotIn(FieldName.BATTERY_SOC_RANGE_START.value, field_names)
 
         select_names = {f.name for f in device.get_select_fields()}
+        switch_names = {f.name for f in device.get_switch_fields()}
         sensor_names = {f.name for f in device.get_sensor_fields()}
-        number_names = {f.name for f in device.get_number_fields()}
+        number_fields = {f.name: f for f in device.get_number_fields()}
+        static_names = {f.name for f in device.static_fields}
+
         self.assertIn(FieldName.BATTERY_SOC_RANGE_END.value, select_names)
-        self.assertNotIn(FieldName.BATTERY_SOC_RANGE_END.value, sensor_names)
-        self.assertNotIn(FieldName.BATTERY_SOC_RANGE_END.value, number_names)
+        self.assertIn(FieldName.CTRL_DC5521_VOLTAGE.value, select_names)
+        self.assertIn(FieldName.CTRL_DC_INPUT_SOURCE.value, select_names)
+        self.assertIn(FieldName.CTRL_GRID_STABILIZING.value, switch_names)
+        self.assertIn(FieldName.CTRL_SYSTEM_SWITCH_RECOVERY.value, switch_names)
+
+        self.assertIn(FieldName.CTRL_ECO_MIN_POWER_DC.value, number_fields)
+        self.assertEqual(number_fields[FieldName.CTRL_ECO_MIN_POWER_DC.value].min, 5)
+        self.assertEqual(number_fields[FieldName.CTRL_ECO_MIN_POWER_DC.value].max, 10)
+        self.assertIn(FieldName.CTRL_ECO_MIN_POWER_AC.value, number_fields)
+        self.assertEqual(number_fields[FieldName.CTRL_ECO_MIN_POWER_AC.value].min, 15)
+        self.assertEqual(number_fields[FieldName.CTRL_ECO_MIN_POWER_AC.value].max, 30)
+
+        for non_sensor in (
+            FieldName.BATTERY_SOC_RANGE_END.value,
+            FieldName.CTRL_ECO_MIN_POWER_DC.value,
+            FieldName.CTRL_ECO_MIN_POWER_AC.value,
+            FieldName.CTRL_DC5521_VOLTAGE.value,
+            FieldName.CTRL_DC_INPUT_SOURCE.value,
+        ):
+            self.assertNotIn(non_sensor, sensor_names)
+
+        for static_name in (
+            FieldName.VER_ARM.value,
+            FieldName.VER_DSP.value,
+            FieldName.VER_BMS.value,
+        ):
+            self.assertIn(static_name, static_names)
+
+    def test_el10_wave6d_write_commands(self):
+        device = EL10()
+        checks = [
+            (FieldName.CTRL_ECO_MIN_POWER_DC.value, 6, 2016, 6),
+            (FieldName.CTRL_ECO_MIN_POWER_AC.value, 20, 2019, 20),
+            (FieldName.CTRL_DC5521_VOLTAGE.value, "V13_5", 2085, 1),
+            (FieldName.CTRL_DC5521_VOLTAGE.value, EL10Dc5521Voltage.V12_5, 2085, 2),
+            (FieldName.CTRL_GRID_STABILIZING.value, True, 2225, 1),
+            (FieldName.CTRL_GRID_STABILIZING.value, False, 2225, 0),
+            (FieldName.CTRL_SYSTEM_SWITCH_RECOVERY.value, True, 2226, 1),
+            (FieldName.CTRL_SYSTEM_SWITCH_RECOVERY.value, False, 2226, 0),
+            (FieldName.CTRL_DC_INPUT_SOURCE.value, "OTHER", 2269, 1),
+            (FieldName.CTRL_DC_INPUT_SOURCE.value, EL10DcInputSource.PV, 2269, 2),
+        ]
+        for field_name, val, addr, raw_val in checks:
+            with self.subTest(field=field_name, value=val):
+                cmd = device.build_write_command(field_name, val)
+                self.assertIsInstance(cmd, WriteableRegister)
+                self.assertEqual(bytes(cmd), bytes(WriteableRegister(addr, raw_val)))
 
     async def test_el10_soc_max_presets_parse_and_write(self):
         device = EL10()
