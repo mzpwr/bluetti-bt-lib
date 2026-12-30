@@ -19,6 +19,8 @@ class BluettiDevice:
     # Coalescing limits for ReadableRegisters polling blocks
     MAX_REGISTER_GAP = 8
     MAX_REGISTER_QUANTITY = 40
+    # Delay after writing pack selector before reading pack telemetry
+    pack_settle_seconds: float = 3.0
     # Fields whose values are immutable or rarely change (cached per DeviceReader session)
     STATIC_FIELD_NAMES: frozenset[str] = frozenset(
         {
@@ -156,6 +158,10 @@ class BluettiDevice:
         """Returns the register to request a specific battery pack"""
         raise NotImplementedError
 
+    def is_pack_present(self, pack_data: dict, pack_num: int) -> bool:
+        """Return whether parsed data for a pack slot represents an installed pack."""
+        return True
+
     def parse(
         self, starting_address: int, data: bytes, pack_num: int | None = None
     ) -> dict:
@@ -165,11 +171,13 @@ class BluettiDevice:
         # need to divide the byte size by 2
         data_size = int(len(data) / 2)
 
+        source_fields = self.pack_fields if pack_num is not None else self.fields
+
         # Filter out fields not in range
         r = range(starting_address, starting_address + data_size)
         fields = [
             f
-            for f in (self.fields + self.pack_fields)
+            for f in source_fields
             if f.address in r and f.address + f.size - 1 in r
         ]
 
@@ -181,7 +189,7 @@ class BluettiDevice:
             value = f.parse(field_data)
             if not f.in_range(value):
                 continue
-            if pack_num is not None and f in self.pack_fields:
+            if pack_num is not None:
                 parsed[f"pack_{str(pack_num)}_{f.name}"] = value
             else:
                 parsed[f.name] = value
