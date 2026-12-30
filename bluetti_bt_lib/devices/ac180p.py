@@ -1,6 +1,6 @@
 """AC180P device. BaseDeviceV2, plain BLE (no encryption). Single source of reference for AC180P.
 
-Hardware-verified register map (AC180P2349001455280, IoT protocol 2004, 674 readable registers):
+Hardware-verified register map (AC180P, IoT protocol 2004, 674 readable registers):
   0–19, 100–166 (status/power/energy), 700–705, 720–768, 1100–1153 (device/SN/versions),
   1200–1239 (DC/PV in), 1300–1330 (AC in), 1400–1447 (AC bypass out), 1500–1529 (AC inverter out),
   2000–2067 (primary controls; 2068+ unmapped), 2200–2241 (extended controls),
