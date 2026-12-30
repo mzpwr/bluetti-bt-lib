@@ -227,8 +227,8 @@ class TestDeviceReaderModbusReassemblyAndValidation(unittest.IsolatedAsyncioTest
         self.assertEqual(data.get(FieldName.AC_OUTPUT_POWER.value), 350)
         self.assertEqual(data.get(FieldName.DC_OUTPUT_POWER.value), 12)
         self.assertEqual(data.get(FieldName.AC_INPUT_POWER.value), 362)
-        # Coalesced AC180P should issue far fewer than 28 requests (10 blocks)
-        self.assertEqual(len(client.requests), 10)
+        # Coalesced AC180P should issue far fewer than 33 requests (13 blocks)
+        self.assertEqual(len(client.requests), 13)
 
     async def test_invalid_modbus_crc_is_rejected(self):
         reader = DeviceReader(
@@ -314,6 +314,10 @@ class TestDeviceReaderStaticRegisterCaching(unittest.IsolatedAsyncioTestCase):
         client.add_r_sstr(110, "AC180P", 12)
         client.add_r_sn(116, 2349001455280)
         client.add_r_int(142, 350)
+        client.add_r_int(1114, 12296)
+        client.add_r_int(1115, 3)
+        client.add_r_int(1117, 12195)
+        client.add_r_int(1118, 3)
         client.add_r_int(6175, 10304)
         client.add_r_int(6176, 1)
         return client
@@ -328,17 +332,18 @@ class TestDeviceReaderStaticRegisterCaching(unittest.IsolatedAsyncioTestCase):
             connection=connection,
         )
 
-        # Poll #1: cold cache -> full coalesced reads (10 blocks including 102..119 & 6175)
+        # Poll #1: cold cache -> full coalesced reads (13 blocks including 102..119, 1114..1118 & 6175)
         data1 = await reader.read()
         self.assertIsNotNone(data1)
         self.assertEqual(data1.get(FieldName.DEVICE_TYPE.value), "AC180P")
         self.assertEqual(data1.get(FieldName.DEVICE_SN.value), 2349001455280)
         self.assertIn(FieldName.VER_BMS.value, data1)
-        self.assertEqual(len(client.requests), 10)
+        self.assertEqual(len(client.requests), 13)
+        self.assertIn((1114, 5), client.requests)
         self.assertIn((6175, 2), client.requests)
         self.assertIn((102, 18), client.requests)
 
-        # Update dynamic SOC and run Poll #2: warm cache -> skips 6175 and shrinks 102..119 -> 102..104
+        # Update dynamic SOC and run Poll #2: warm cache -> skips 1114..1118 & 6175 and shrinks 102..119 -> 102..104
         client.requests.clear()
         client.add_r_int(102, 84)
         data2 = await reader.read()
@@ -347,8 +352,11 @@ class TestDeviceReaderStaticRegisterCaching(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data2.get(FieldName.BATTERY_SOC.value), 84)
         self.assertEqual(data2.get(FieldName.DEVICE_TYPE.value), "AC180P")
         self.assertEqual(data2.get(FieldName.DEVICE_SN.value), 2349001455280)
+        self.assertEqual(data2.get(FieldName.VER_ARM.value), data1.get(FieldName.VER_ARM.value))
+        self.assertEqual(data2.get(FieldName.VER_DSP.value), data1.get(FieldName.VER_DSP.value))
         self.assertEqual(data2.get(FieldName.VER_BMS.value), data1.get(FieldName.VER_BMS.value))
-        self.assertEqual(len(client.requests), 9)
+        self.assertEqual(len(client.requests), 11)
+        self.assertNotIn((1114, 5), client.requests)
         self.assertNotIn((6175, 2), client.requests)
         self.assertIn((102, 3), client.requests)
 
@@ -370,19 +378,20 @@ class TestDeviceReaderStaticRegisterCaching(unittest.IsolatedAsyncioTestCase):
         now = 1000.0
         with patch.object(reader, "_now", side_effect=lambda: now):
             await reader.read()
-            self.assertEqual(len(client.requests), 10)
+            self.assertEqual(len(client.requests), 13)
 
             # 23 hours later: still warm
             client.requests.clear()
             now = 1000.0 + 82800.0
             await reader.read()
-            self.assertEqual(len(client.requests), 9)
+            self.assertEqual(len(client.requests), 11)
 
-            # 24 hours later: expired -> full re-read including 6175
+            # 24 hours later: expired -> full re-read including 1114..1118 & 6175
             client.requests.clear()
             now = 1000.0 + 86400.0
             await reader.read()
-            self.assertEqual(len(client.requests), 10)
+            self.assertEqual(len(client.requests), 13)
+            self.assertIn((1114, 5), client.requests)
             self.assertIn((6175, 2), client.requests)
 
     async def test_invalidate_static_cache_forces_full_reread(self):
@@ -399,7 +408,8 @@ class TestDeviceReaderStaticRegisterCaching(unittest.IsolatedAsyncioTestCase):
         client.requests.clear()
         reader.invalidate_static_cache()
         await reader.read()
-        self.assertEqual(len(client.requests), 10)
+        self.assertEqual(len(client.requests), 13)
+        self.assertIn((1114, 5), client.requests)
         self.assertIn((6175, 2), client.requests)
 
     async def test_offline_poll_returns_none_never_stale_static_cache(self):
@@ -434,7 +444,8 @@ class TestDeviceReaderStaticRegisterCaching(unittest.IsolatedAsyncioTestCase):
         await reader.read()
         client.requests.clear()
         await reader.read()
-        self.assertEqual(len(client.requests), 10)
+        self.assertEqual(len(client.requests), 13)
+        self.assertIn((1114, 5), client.requests)
         self.assertIn((6175, 2), client.requests)
 
 

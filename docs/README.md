@@ -1,8 +1,8 @@
 # bluetti-bt-lib Repository Documentation
 
 > **Last Updated:** 2026-12-30  
-> **Repository:** [`mzpwr/bluetti-bt-lib`](https://github.com/mzpwr/bluetti-bt-lib) (`main` @ `5efaf03` + Wave 6b `EL30V2` upgrade, forked from [`Patrick762/bluetti-bt-lib`](https://github.com/Patrick762/bluetti-bt-lib))  
-> **Companion HA Integration Fork:** [`mzpwr/hassio-bluetti-bt`](https://github.com/mzpwr/hassio-bluetti-bt) (`main` @ `dec07df`, tag `0.2.7` — Phases 1–2 & Wave 6a Done ✅)
+> **Repository:** [`mzpwr/bluetti-bt-lib`](https://github.com/mzpwr/bluetti-bt-lib) (`main` @ `dad19b5` + Wave 6c `AC180P` upgrade, forked from [`Patrick762/bluetti-bt-lib`](https://github.com/Patrick762/bluetti-bt-lib))  
+> **Companion HA Integration Fork:** [`mzpwr/hassio-bluetti-bt`](https://github.com/mzpwr/hassio-bluetti-bt) (`main` @ `81057ec`, tag `0.2.8` — Phases 1–2 & Waves 6a–6b Done ✅)
 
 This documentation suite provides an architectural, operational, and strategic reference for `mzpwr/bluetti-bt-lib` — including upstream PR reconciliation status, completed fork milestones, confirmed remaining defects, and the prioritized enhancement roadmap.
 
@@ -55,7 +55,9 @@ This documentation suite provides an architectural, operational, and strategic r
 7. **Wave 6a — `EL10` Upper SOC Charging Limit Preset Select (PR #13, `5efaf03`)**
    - 5-state live Bluetti app diff (`80/85/90/95/100%`) confirmed `BATTERY_SOC_RANGE_END` lives at register `2083` (`limit << 8`, `EL10SocMaxLevel`: `PCT80`..`PCT100`) and verified encrypted Modbus `0x06` write-ack on `EL10`.
    - Removed unused `2022`/`2023` fields from `EL10`, added enum-instance support for `SelectField` in `BluettiDevice.build_write_command()`, and added `tests/devices/el10_test.py`.
-8. **Wave 6b — `EL30V2` Hardware-Verified Profile Upgrade (`feat/wave6b-el30v2-profile-upgrade`)**
-   - Live-probed `1,310` registers on `EL30V22633138476062` (grid-on & grid-off diff): fixed `TIME_REMAINING (104)` (`1 / Decimal(60)`), replaced grid-mirroring `1511` with `AC_OUTPUT_VOLTAGE (1431)`, added `POWER_GENERATION (154)`, PV/AC telemetry (`1213/1214/1300/1315/1500`), `BATTERY_SOH (6006)`, `VER_BMS (6175)`, `WIFI_NAME (12002)`, write-verified `NumberField` `2022`/`2023` & `SelectField(DisplayMode)` `2067` (~30 ms write-ack), and added `tests/devices/el30v2_test.py`.
-9. **Upstream `0.2.0` Context (PR #94)**
+8. **Wave 6b — `EL30V2` Hardware-Verified Profile Upgrade (PR #14, `dad19b5`)**
+   - Live-probed `1,310` registers on `EL30V2` (grid-on & grid-off diff): fixed `TIME_REMAINING (104)` (`1 / Decimal(60)`), replaced grid-mirroring `1511` with `AC_OUTPUT_VOLTAGE (1431)`, added `POWER_GENERATION (154)`, PV/AC telemetry (`1213/1214/1300/1315/1500`), `BATTERY_SOH (6006)`, `VER_BMS (6175)`, `WIFI_NAME (12002)`, write-verified `NumberField` `2022`/`2023` & `SelectField(DisplayMode)` `2067` (~30 ms write-ack), and added `tests/devices/el30v2_test.py`.
+9. **Wave 6c — `AC180P` Hardware-Verified Profile Upgrade (`feat/wave6c-ac180p-profile-upgrade`)**
+   - Live-probed `674` registers across 16 ranges on `AC180P`: added `VER_ARM (1114)` & `VER_DSP (1117)`, upgraded `CTRL_ECO_MIN_POWER_DC (2016, 5–10 W)` & `CTRL_ECO_MIN_POWER_AC (2019, 15–30 W)` to writable `NumberField` sliders, added `CTRL_DISPLAY_TIMEOUT (2067, DisplayMode)` (4/4 states verified + write-ack), `CTRL_GRID_STABILIZING (2225)` (1:1 diff + write-ack), and new `FieldName.CTRL_SYSTEM_SWITCH_RECOVERY (2226)` (1:1 diff + `1→0→1` write-ack & 2.5 s settle without app PIN); removed unused `2022`/`2023` TODOs; expanded `tests/devices/ac180p_test.py`.
+10. **Upstream `0.2.0` Context (PR #94)**
    - Upstream `@Patrick762` continues iterating on `0.2.0` (`importer.py` + `bluetti-registers`). This fork maintains a stable, backward-compatible `0.1.x` line for production Home Assistant use while keeping `mzpwr_scan_and_cli_improvements` open for upstream PR #53.
